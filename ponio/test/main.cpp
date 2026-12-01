@@ -14,6 +14,6 @@
 #include "solver.hxx"         // IWYU pragma: keep
 #include "test_order.hxx"     // IWYU pragma: keep
 
-#ifdef BUILD_SAMURAI_DEMOS
+#ifdef BUILD_SAMURAI_TESTS
 #include "test_samurai.hxx" // IWYU pragma: keep
 #endif

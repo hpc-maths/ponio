@@ -18,7 +18,7 @@ configure = { cmd = [
   "./build",
 ] }
 configure_test = { cmd = "cmake -S . -G 'Ninja' -B ./build -DBUILD_TESTS=ON" }
-configure_long_test = { cmd = "cmake . -G 'Ninja' -B ./build -DBUILD_TESTS=ON -DBUILD_SAMURAI_EXAMPLES=ON" }
+configure_long_test = { cmd = "cmake . -G 'Ninja' -B ./build -DBUILD_TESTS=ON -DBUILD_SAMURAI_TESTS=ON -DBUILD_SAMURAI_EXAMPLES=ON" }
 configure_examples = { cmd = "cmake . -G 'Ninja' -B ./build -DBUILD_EXAMPLES=ON" }
 configure_all_examples = { cmd = "cmake . -G 'Ninja' -B ./build -DBUILD_ALL_EXAMPLES=ON -DBUILD_TESTS=ON" }
 configure_debug = { cmd = "cmake . -G 'Ninja' -B ./build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=Debug -DBUILD_EXAMPLES=ON" }
@@ -65,7 +65,7 @@ analysis_json = { cmd = "python analysis/analysis.py -o html/api -v -s database/
 [target.win-64.tasks]
 configure = { cmd = "cmake . -G 'Visual Studio 18 2026' -B ./build" }
 configure_test = { cmd = "cmake . -G 'Visual Studio 18 2026' -B ./build -DBUILD_TESTS=ON" }
-configure_test_samurai = { cmd = "cmake . -G 'Visual Studio 18 2026' -B ./build -DBUILD_TESTS=ON -DBUILD_SAMURAI_EXAMPLES=ON" }
+configure_test_samurai = { cmd = "cmake . -G 'Visual Studio 18 2026' -B ./build -DBUILD_TESTS=ON -DBUILD_SAMURAI_TESTS=ON -DBUILD_SAMURAI_EXAMPLES=ON" }
 test = { cmd = "./build/ponio/test/Release/ponio_tests", depends-on = [
   "build_test",
 ] }

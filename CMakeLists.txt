@@ -143,6 +143,7 @@ option(BUILD_EXAMPLES "build the examples" OFF)
 option(BUILD_EIGEN_EXAMPLES "build examples working with eigen" OFF)
 option(BUILD_CLI11_EXAMPLES "build examples working with cli11" OFF)
 option(BUILD_SAMURAI_EXAMPLES "build examples working with samurai" OFF)
+option(BUILD_SAMURAI_TESTS "build the tests working with samurai and PETSc (needs BUILD_TESTS)" OFF)
 option(BUILD_ALL_EXAMPLES "build all examples" OFF)
 
 if (BUILD_TESTS)
