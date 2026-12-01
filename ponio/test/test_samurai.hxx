@@ -19,6 +19,7 @@
 #include <ponio/time_span.hpp>
 
 #include <samurai/field.hpp>
+#include <samurai/mesh_config.hpp>
 #include <samurai/mr/adapt.hpp>
 #include <samurai/mr/mesh.hpp>
 #include <samurai/samurai.hpp>
@@ -80,7 +81,6 @@ TEST_CASE( "samurai::order::pirock" )
     PetscInitialize( &argc, &argv_c, 0, nullptr );
 
     constexpr std::size_t dim = 1;
-    using config_t            = samurai::MRConfig<dim, 3>;
     using box_t               = samurai::Box<double, dim>;
     using point_t             = typename box_t::point_t;
 
@@ -104,7 +104,8 @@ TEST_CASE( "samurai::order::pirock" )
     box_corner1.fill( left_box );
     box_corner2.fill( right_box );
     box_t box( box_corner1, box_corner2 );
-    samurai::MRMesh<config_t> mesh{ box, min_level, max_level };
+    auto config = samurai::mesh_config<dim>().max_stencil_radius( 3 ).min_level( min_level ).max_level( max_level );
+    auto mesh   = samurai::mra::make_mesh( box, config );
 
     // init solution ----------------------------------------------------------
 
@@ -139,20 +140,20 @@ TEST_CASE( "samurai::order::pirock" )
     };
 
     // reaction terme
-    using cfg  = samurai::LocalCellSchemeConfig<samurai::SchemeType::NonLinear, 1, decltype( u_ini )>;
+    using cfg  = samurai::LocalCellSchemeConfig<samurai::SchemeType::NonLinear, decltype( u_ini ), decltype( u_ini )>;
     auto react = samurai::make_cell_based_scheme<cfg>();
     react.set_name( "Reaction" );
     react.set_scheme_function(
-        [&]( auto const& cell, auto const& field ) -> samurai::SchemeValue<cfg>
+        [&]( auto& scheme_value, auto const& cell, auto const& field )
         {
-            auto u = field[cell];
-            return k * u * u * ( 1. - u );
+            auto u       = field[cell];
+            scheme_value = k * u * u * ( 1. - u );
         } );
     react.set_jacobian_function(
-        [&]( auto const& cell, auto const& field ) -> samurai::JacobianMatrix<cfg>
+        [&]( auto& jacobian_matrix, auto const& cell, auto const& field )
         {
-            auto u = field[cell];
-            return k * ( 2. * u * ( 1. - u ) - u * u );
+            auto u          = field[cell];
+            jacobian_matrix = k * ( 2. * u * ( 1. - u ) - u * u );
         } );
     auto fr_t = [&]( double /* t */ )
     {
