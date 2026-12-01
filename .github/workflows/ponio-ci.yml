@@ -85,10 +85,12 @@ jobs:
             package: "clang-21"
             cc: "clang-21"
             cxx: "clang++-21"
-          - cpp-version: clang-22
-            package: "clang-22"
-            cc: "clang-22"
-            cxx: "clang++-22"
+          # doctest >= 2.5 names test cases after __LINE__ with clang >= 22,
+          # so two test cases on the same line of two test headers clash
+          # - cpp-version: clang-22
+          #   package: "clang-22"
+          #   cc: "clang-22"
+          #   cxx: "clang++-22"
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
