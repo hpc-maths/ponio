@@ -3,7 +3,7 @@ name = "ponio"
 version = "0.0.1"
 authors = ["Josselin Massot <josselin.massot@polytechnique.edu>"]
 channels = ["conda-forge"]
-platforms = ["win-64", "linux-64", "osx-64", "osx-arm64"]
+platforms = ["win-64", "linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 
 [tasks]
 configure = { cmd = [
@@ -92,6 +92,11 @@ h5py = ">=3.16.0,<4"
 
 [target.linux-64.dependencies]
 petsc = ">=3.25.3,<4"
+
+[target.linux-aarch64.dependencies]
+petsc = ">=3.25.3,<4"
+# doctest >= 2.5 is not published for linux-aarch64 on conda-forge
+doctest = ">=2.4.11,<3"
 
 [target.osx-64.dependencies]
 petsc = ">=3.25.3,<4"
