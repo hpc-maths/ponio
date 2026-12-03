@@ -1,0 +1,32 @@
+# format = ponio-stabilized-reference 1
+# case = lin
+# method = rkl2_s10
+# source = main
+# source_commit = c75d011
+# generator = ponio/test/reference/gen_main.cpp
+# problem = du/dt = -lambda u with lambda = 50, u(0) = 1
+# state_type = double
+# factory = ponio::runge_kutta::explicit_rkl2<10>()
+# order = 2
+# t0 = 0
+# t_end = 1
+# adaptive = 0
+# dt0 = 0.10000000000000001
+# spectral_radius = power method of rock.hpp (ponio::runge_kutta::rock::detail::power_method)
+# n_stages = info().number_of_stages
+# err = info().error, unused by a fixed step method
+section steps
+t,dt,accepted,n_stages,n_eval_D,n_eval_R,n_eval_A,n_eval_fast,n_eval_slow,err
+0,0.10000000000000001,1,10,10,0,0,0,0,0
+0.10000000000000001,0.10000000000000001,1,10,10,0,0,0,0,0
+0.20000000000000001,0.10000000000000001,1,10,10,0,0,0,0,0
+0.30000000000000004,0.10000000000000001,1,10,10,0,0,0,0,0
+0.40000000000000002,0.10000000000000001,1,10,10,0,0,0,0,0
+0.5,0.10000000000000001,1,10,10,0,0,0,0,0
+0.59999999999999998,0.10000000000000001,1,10,10,0,0,0,0,0
+0.69999999999999996,0.10000000000000001,1,10,10,0,0,0,0,0
+0.79999999999999993,0.10000000000000001,1,10,10,0,0,0,0,0
+0.89999999999999991,0.10000000000000009,1,10,10,0,0,0,0,0
+section final_state
+u
+0.011640493595105135
