@@ -19,6 +19,10 @@
 #include <Eigen/Sparse>
 
 #include <ponio/eigen_linear_algebra.hpp>
+#include <ponio/observer.hpp>
+#include <ponio/problem.hpp>
+#include <ponio/solver.hpp>
+#include <ponio/time_span.hpp>
 #endif
 
 // Every nonlinear solver must converge in fewer than this number of iterations on the test problems
@@ -286,6 +290,54 @@ TEST_CASE( "nonlinear_solver::eigen_sparse_backend" )
         newton_test::check_root( x );
         CHECK( n_eval - 1 < newton_test_max_iterations );
     }
+}
+
+TEST_CASE( "diagonal_implicit_runge_kutta::sparse_jacobian" )
+{
+    // The stages of a DIRK method are solved by the chord method with a sparse Jacobian and by Newton's method with a
+    // dense one: both solve the same stage equations up to the tolerance of the nonlinear solvers.
+    using vector_t = Eigen::VectorXd;
+
+    auto f = []( double, vector_t const& u, vector_t& du )
+    {
+        du.resize( 2 );
+        du[0] = -u[0] * u[0] + u[1];
+        du[1] = u[0] - 2. * u[1] * u[1];
+    };
+    auto dense_df = []( double, vector_t const& u ) -> Eigen::MatrixXd
+    {
+        Eigen::MatrixXd jac( 2, 2 );
+        jac << -2. * u[0], 1., 1., -4. * u[1];
+        return jac;
+    };
+    auto sparse_df = []( double, vector_t const& u ) -> Eigen::SparseMatrix<double>
+    {
+        std::vector<Eigen::Triplet<double>> const triplets = {
+            {0,  0, -2. * u[0]},
+            { 0, 1, 1.        },
+            { 1, 0, 1.        },
+            { 1, 1, -4. * u[1]}
+        };
+        Eigen::SparseMatrix<double> jac( 2, 2 );
+        jac.setFromTriplets( triplets.begin(), triplets.end() );
+        jac.makeCompressed();
+        return jac;
+    };
+
+    vector_t u0( 2 );
+    u0 << 1., 0.5;
+    ponio::time_span<double> const t_span = { 0., 1. };
+    double const dt                       = 0.1;
+
+    auto dense_pb  = ponio::make_implicit_problem( f, dense_df );
+    auto sparse_pb = ponio::make_implicit_problem( f, sparse_df );
+
+    vector_t const u_dense  = ponio::solve( dense_pb, ponio::runge_kutta::sdirk_34(), u0, t_span, dt, ponio::observer::null_observer() );
+    vector_t const u_sparse = ponio::solve( sparse_pb, ponio::runge_kutta::sdirk_34(), u0, t_span, dt, ponio::observer::null_observer() );
+
+    INFO( "dense : ", u_dense[0], " ", u_dense[1] );
+    INFO( "sparse: ", u_sparse[0], " ", u_sparse[1] );
+    CHECK( ( u_dense - u_sparse ).lpNorm<Eigen::Infinity>() <= 1e-9 );
 }
 
 #endif

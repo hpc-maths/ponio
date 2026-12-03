@@ -96,7 +96,7 @@ namespace ponio::runge_kutta::diagonal_implicit_runge_kutta
                 _info.reset_eval();
             }
 
-            using matrix_t = decltype( pb.df( tn, un ) );
+            using matrix_t = std::decay_t<decltype( pb.df( tn, un ) )>;
 
             auto identity = [&]( state_t const& u )
             {
@@ -133,7 +133,8 @@ namespace ponio::runge_kutta::diagonal_implicit_runge_kutta
                 return identity - butcher.A[I][I] * dt * pb.df( tn + butcher.c[I] * dt, ui );
             };
 
-            // call newton method
+            // Use a custom nonlinear solver when one is provided by the
+            // selected linear algebra backend.
             if constexpr ( detail::has_newton_method<lin_alg_t, decltype( g ), decltype( dg )>
                            || detail::has_newton_method<lin_alg_t, decltype( g ), decltype( dg ), state_t> )
             {
@@ -141,19 +142,42 @@ namespace ponio::runge_kutta::diagonal_implicit_runge_kutta
             }
             else
             {
-                auto solver = [&]()
+                // Predict the derivative of the current stage in the existing
+                // stage workspace. The first stage uses an explicit evaluation,
+                // whereas the following stages reuse the previous derivative.
+                if constexpr ( I == 0 )
                 {
-                    if constexpr ( detail::has_solver_method<lin_alg_t, matrix_t, state_t> )
-                    {
-                        using namespace std::placeholders;
-                        return std::bind( &lin_alg_t::solver, linalg, _1, _2 );
-                    }
-                    else
-                    {
-                        return &::ponio::linear_algebra::linear_algebra<matrix_t>::solver;
-                    }
-                }();
-                nonlinear_solver::newton<value_t>( g, dg, un, solver, tol, max_iter );
+                    pb.f( tn + butcher.c[I] * dt, un, ki );
+                    _info.number_of_eval += 1;
+                }
+                else
+                {
+                    ki = Kj[I - 1];
+                }
+
+                using matrix_linear_algebra_t = ::ponio::linear_algebra::linear_algebra<matrix_t>;
+
+                if constexpr ( detail::has_solver_method<lin_alg_t, matrix_t, state_t> )
+                {
+                    // Newton's method with the linear solver provided by the user
+                    using namespace std::placeholders;
+                    nonlinear_solver::newton<value_t>( g, dg, ki, std::bind( &lin_alg_t::solver, linalg, _1, _2 ), tol, max_iter );
+                }
+                else if constexpr ( requires( matrix_t const& matrix, state_t const& rhs ) {
+                                        matrix_linear_algebra_t::factorize( matrix );
+                                        matrix_linear_algebra_t::solve_factorized( rhs );
+                                    } )
+                {
+                    // Chord method: the stage matrix is frozen at the prediction
+                    matrix_t frozen_stage_matrix = dg( ki );
+                    matrix_linear_algebra_t::factorize( frozen_stage_matrix );
+
+                    nonlinear_solver::chord_method<value_t, state_t, matrix_t>( g, ki, tol, max_iter );
+                }
+                else
+                {
+                    nonlinear_solver::newton<value_t>( g, dg, ki, matrix_linear_algebra_t::solver, tol, max_iter );
+                }
             }
         }
 
