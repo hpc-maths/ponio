@@ -2,6 +2,14 @@ name: ponio CI
 
 on: [pull_request]
 
+# The samurai examples initialise MPI. MPICH from conda-forge goes through
+# UCX, which also opens the network devices of the runner: on runners with
+# a Microsoft Azure Network Adapter (mana_0), MPI_Init then aborts with
+# "uct_iface_open(ud_verbs/mana_0:1) failed: Address not valid". All the
+# jobs run on a single node, so UCX only needs shared memory and loopback.
+env:
+  UCX_TLS: self,sm
+
 jobs:
   pre-commit:
     runs-on: ubuntu-latest
