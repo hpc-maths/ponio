@@ -81,5 +81,6 @@ Variable                   Default value Description
 ``BUILD_EIGEN_EXAMPLES``   ``OFF``       Set to ``ON`` to build examples with `Eigen <https://libeigen.gitlab.io/>`_
 ``BUILD_CLI11_EXAMPLES``   ``OFF``       Set to ``ON`` to build examples with `CLI11 <https://github.com/CLIUtils/CLI11>`_
 ``BUILD_SAMURAI_EXAMPLES`` ``OFF``       Set to ``ON`` to build examples with `samurai <https://github.com/hpc-maths/samurai>`_
+``BUILD_SAMURAI_TESTS``    ``OFF``       Set to ``ON``, with ``BUILD_TESTS``, to also build the tests that use samurai and `PETSc <https://petsc.org/>`_
 ``BUILD_ALL_EXAMPLES``     ``OFF``       Set to ``ON`` to build all examples with extra dependencies
 ========================== ============= =====================================
