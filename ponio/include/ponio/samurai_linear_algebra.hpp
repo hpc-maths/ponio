@@ -62,9 +62,10 @@ namespace ponio::detail
         static value_t
         estimate_squared( field_t const& error, field_t const& un, field_t const& unp1, value_t a_tol, value_t r_tol )
         {
-            value_t accumulated = static_cast<value_t>( 0 );
+            value_t accumulated = static_cast<value_t>( 0. );
             std::size_t n_dof   = 0;
 
+            // accumulated += ( |e| / ( a_{tol} + r_{tol} \max( |u^n|, |u^{n+1}| ) ) )^2 for one degree of freedom
             auto contribution = [&]( value_t e, value_t u_n, value_t u_np1 )
             {
                 using namespace std;
@@ -74,6 +75,7 @@ namespace ponio::detail
                 ++n_dof;
             };
 
+            // for each cell of the mesh, ghost cells excluded, and each component c=0, ..., n_comp-1
             ::samurai::for_each_cell( error.mesh(),
                 [&]( auto const& cell )
                 {

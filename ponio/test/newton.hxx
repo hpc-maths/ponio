@@ -33,24 +33,24 @@ TEST_CASE( "nonlinear_solver::scalar" )
     namespace nl           = ponio::runge_kutta::nonlinear_solver;
     using linear_algebra_t = ponio::linear_algebra::linear_algebra<double>;
 
-    // f(x) = x^2 - 2, whose positive root is sqrt(2)
+    // f(x) = x^2 - 2, whose positive root is \sqrt{2}
     double const root = std::sqrt( 2. );
     double const tol  = ponio::default_config::newton_tolerance;
 
     std::size_t n_eval = 0;
-    auto f             = [&]( double x )
+    auto f             = [&]( double x ) -> double
     {
         ++n_eval;
         return x * x - 2.;
     };
-    auto df = []( double x )
+    auto df = []( double x ) -> double
     {
         return 2. * x;
     };
 
     std::size_t n_solve = 0;
     double frozen_df    = 0.;
-    auto solve          = [&]( double rhs )
+    auto solve          = [&]( double rhs ) -> double
     {
         ++n_solve;
         return linear_algebra_t::solver( frozen_df, rhs );
@@ -66,7 +66,7 @@ TEST_CASE( "nonlinear_solver::scalar" )
 
     SUBCASE( "newton" )
     {
-        auto counted_solver = [&]( double m, double rhs )
+        auto counted_solver = [&]( double m, double rhs ) -> double
         {
             ++n_solve;
             return linear_algebra_t::solver( m, rhs );
@@ -126,7 +126,8 @@ TEST_CASE( "nonlinear_solver::scalar" )
 
 namespace newton_test
 {
-    // F(x) = (x_0^2 + x_1^2 - 4, x_0 x_1 - 1), whose root with x_0 > x_1 > 0 is ((sqrt(6)+sqrt(2))/2, (sqrt(6)-sqrt(2))/2)
+    // F(x) = ( x_0^2 + x_1^2 - 4, x_0 x_1 - 1 ), whose root with x_0 > x_1 > 0 is
+    // ( ( \sqrt{6} + \sqrt{2} ) / 2, ( \sqrt{6} - \sqrt{2} ) / 2 )
     template <typename vector_t>
     vector_t
     F( vector_t const& x )

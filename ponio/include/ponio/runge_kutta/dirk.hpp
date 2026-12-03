@@ -142,9 +142,9 @@ namespace ponio::runge_kutta::diagonal_implicit_runge_kutta
             }
             else
             {
-                // Predict the derivative of the current stage in the existing
-                // stage workspace. The first stage uses an explicit evaluation,
-                // whereas the following stages reuse the previous derivative.
+                // Prediction k_i^{(0)} of the stage derivative, stored in ki:
+                // k_0^{(0)} = f( t^n + c_0 \Delta t, u^n )
+                // k_i^{(0)} = k_{i-1} for i > 0
                 if constexpr ( I == 0 )
                 {
                     pb.f( tn + butcher.c[I] * dt, un, ki );
@@ -157,25 +157,33 @@ namespace ponio::runge_kutta::diagonal_implicit_runge_kutta
 
                 using matrix_linear_algebra_t = ::ponio::linear_algebra::linear_algebra<matrix_t>;
 
+                constexpr bool can_reuse_factorization = requires( matrix_t const& matrix, state_t const& rhs ) {
+                                                             matrix_linear_algebra_t::factorize( matrix );
+                                                             matrix_linear_algebra_t::solve_factorized( rhs );
+                                                         };
+
+                // Solve g( k_i ) = 0 from k_i^{(0)}. The returned iterate is not kept: the last evaluation of g,
+                // made at this iterate, leaves u_i in ui and f( t^n + c_i \Delta t, u_i ) in ki.
                 if constexpr ( detail::has_solver_method<lin_alg_t, matrix_t, state_t> )
                 {
                     // Newton's method with the linear solver provided by the user
                     using namespace std::placeholders;
                     nonlinear_solver::newton<value_t>( g, dg, ki, std::bind( &lin_alg_t::solver, linalg, _1, _2 ), tol, max_iter );
                 }
-                else if constexpr ( requires( matrix_t const& matrix, state_t const& rhs ) {
-                                        matrix_linear_algebra_t::factorize( matrix );
-                                        matrix_linear_algebra_t::solve_factorized( rhs );
-                                    } )
+                else if constexpr ( can_reuse_factorization )
                 {
-                    // Chord method: the stage matrix is frozen at the prediction
+                    // Chord method, with the stage matrix frozen at the prediction:
+                    // M = I - a_{ii} \Delta t \partial_u f( t^n + c_i \Delta t, u_i^{(0)} )
+                    // with
+                    // u_i^{(0)} = u^n + \Delta t \sum_{j<i} a_{ij} k_j + \Delta t a_{ii} k_i^{(0)}
                     matrix_t frozen_stage_matrix = dg( ki );
                     matrix_linear_algebra_t::factorize( frozen_stage_matrix );
 
                     nonlinear_solver::chord_method<value_t, state_t, matrix_t>( g, ki, tol, max_iter );
                 }
-                else
+                else // ! can_reuse_factorization
                 {
+                    // Newton's method with the linear solver of the backend
                     nonlinear_solver::newton<value_t>( g, dg, ki, matrix_linear_algebra_t::solver, tol, max_iter );
                 }
             }

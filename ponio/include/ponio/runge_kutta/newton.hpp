@@ -46,21 +46,24 @@ namespace ponio::runge_kutta::nonlinear_solver
         value_t tol          = ponio::default_config::newton_tolerance,
         std::size_t max_iter = ponio::default_config::newton_max_iterations )
     {
-        state_t xk       = x0;
-        value_t residual = ::ponio::detail::norm( std::forward<func_t>( f )( xk ) );
-        std::size_t iter = 0;
+        state_t x_k      = x0;
+        value_t f_x_norm = ::ponio::detail::norm( std::forward<func_t>( f )( x_k ) );
+        std::size_t k    = 0;
 
-        while ( iter < max_iter && residual > tol )
+        // for k=0, ..., max_iter-1, until \|f( x_k )\|_2 <= tol
+        while ( k < max_iter && f_x_norm > tol )
         {
-            auto increment = std::forward<solver_t>( solver )( std::forward<jacobian_t>( df )( xk ), -std::forward<func_t>( f )( xk ) );
+            // \delta x = -df( x_k )^{-1} f( x_k )
+            auto delta_x = std::forward<solver_t>( solver )( std::forward<jacobian_t>( df )( x_k ), -std::forward<func_t>( f )( x_k ) );
 
-            xk       = xk + increment;
-            residual = ::ponio::detail::norm( std::forward<func_t>( f )( xk ) );
+            // x_{k+1} = x_k + \delta x
+            x_k      = x_k + delta_x;
+            f_x_norm = ::ponio::detail::norm( std::forward<func_t>( f )( x_k ) );
 
-            iter += 1;
+            k += 1;
         }
 
-        return xk;
+        return x_k;
     }
 
     /**
@@ -100,11 +103,12 @@ namespace ponio::runge_kutta::nonlinear_solver
         std::size_t max_iter      = ponio::default_config::newton_max_iterations,
         std::size_t refresh_after = 5 )
     {
-        state_t xk              = x0;
-        state_t residual_vector = f( xk );
-        state_t residual_rhs;
-        state_t increment;
+        state_t x_k = x0;
+        state_t f_x = f( x_k );
+        state_t rhs;
+        state_t delta_x;
 
+        // number of degrees of freedom N of the mean absolute norm \|x\|_1 / N
         value_t const n_dof = [&]() -> value_t
         {
             if constexpr ( requires {
@@ -120,54 +124,59 @@ namespace ponio::runge_kutta::nonlinear_solver
             }
             else
             {
-                return value_t{ 1 };
+                return static_cast<value_t>( 1. );
             }
         }();
 
-        value_t residual_norm = static_cast<value_t>( ::ponio::detail::mean_abs_norm( residual_vector, n_dof ) );
-        if ( !std::isfinite( static_cast<double>( residual_norm ) ) )
+        // the norm of the residual only guards against non-finite values; convergence is tested on \delta x
+        value_t f_x_norm = static_cast<value_t>( ::ponio::detail::mean_abs_norm( f_x, n_dof ) );
+        if ( !std::isfinite( static_cast<double>( f_x_norm ) ) )
         {
             throw std::runtime_error( "PIROCK Newton initial residual is non-finite." );
         }
 
-        std::size_t iter = 0;
-        bool necessary   = true;
+        std::size_t k  = 0;
+        bool necessary = true;
 
+        // for k=0, ..., max_iter-1, until \|\delta x\|_1 / N <= tol
         while ( necessary )
         {
-            if ( iter >= refresh_after )
+            // from the correction k = refresh_after on, M is rebuilt and factorized at x_k
+            if ( k >= refresh_after )
             {
-                refresh_factorization( xk );
+                refresh_factorization( x_k );
             }
 
-            residual_rhs = -residual_vector;
-            increment    = solve( residual_rhs );
+            // \delta x = -M^{-1} f( x_k )
+            rhs     = -f_x;
+            delta_x = solve( rhs );
 
-            value_t const increment_norm = static_cast<value_t>( ::ponio::detail::mean_abs_norm( increment, n_dof ) );
-            if ( !std::isfinite( static_cast<double>( increment_norm ) ) )
+            value_t const delta_x_norm = static_cast<value_t>( ::ponio::detail::mean_abs_norm( delta_x, n_dof ) );
+            if ( !std::isfinite( static_cast<double>( delta_x_norm ) ) )
             {
                 throw std::runtime_error( "PIROCK Newton correction is non-finite." );
             }
 
-            xk += increment;
-            ++iter;
+            // x_{k+1} = x_k + \delta x
+            x_k += delta_x;
+            ++k;
 
-            necessary = increment_norm > tol && iter < max_iter;
+            necessary = delta_x_norm > tol && k < max_iter;
 
             // Reevaluate the residual only when another correction is needed.
             if ( necessary )
             {
-                residual_vector = f( xk );
-                residual_norm   = static_cast<value_t>( ::ponio::detail::mean_abs_norm( residual_vector, n_dof ) );
+                f_x      = f( x_k );
+                f_x_norm = static_cast<value_t>( ::ponio::detail::mean_abs_norm( f_x, n_dof ) );
 
-                if ( !std::isfinite( static_cast<double>( residual_norm ) ) )
+                if ( !std::isfinite( static_cast<double>( f_x_norm ) ) )
                 {
                     throw std::runtime_error( "PIROCK Newton residual became non-finite." );
                 }
             }
         }
 
-        return xk;
+        return x_k;
     }
 
     /**
@@ -243,28 +252,31 @@ namespace ponio::runge_kutta::nonlinear_solver
         value_t tol          = ponio::default_config::newton_tolerance,
         std::size_t max_iter = ponio::default_config::newton_max_iterations )
     {
-        state_t xk              = x0;
-        state_t residual_vector = f( xk );
-        state_t residual_rhs;
-        state_t increment;
+        state_t x_k = x0;
+        state_t f_x = f( x_k );
+        state_t rhs;
+        state_t delta_x;
 
-        value_t residual = ::ponio::detail::norm( residual_vector );
-        std::size_t iter = 0;
+        value_t f_x_norm = ::ponio::detail::norm( f_x );
+        std::size_t k    = 0;
 
-        while ( iter < max_iter && residual > tol )
+        // for k=0, ..., max_iter-1, until \|f( x_k )\|_2 <= tol
+        while ( k < max_iter && f_x_norm > tol )
         {
-            residual_rhs = -residual_vector;
-            increment    = solve( residual_rhs );
+            // \delta x = -M^{-1} f( x_k ), with M frozen
+            rhs     = -f_x;
+            delta_x = solve( rhs );
 
-            xk += increment;
+            // x_{k+1} = x_k + \delta x
+            x_k += delta_x;
 
-            residual_vector = f( xk );
-            residual        = ::ponio::detail::norm( residual_vector );
+            f_x      = f( x_k );
+            f_x_norm = ::ponio::detail::norm( f_x );
 
-            iter += 1;
+            k += 1;
         }
 
-        return xk;
+        return x_k;
     }
 
     /**

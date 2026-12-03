@@ -164,13 +164,15 @@ namespace ponio::linear_algebra
         static matrix_type
         identity_minus( matrix_type const& matrix, scalar_t alpha )
         {
+            // shifted_matrix = -\alpha A
             matrix_type shifted_matrix;
             shifted_matrix = matrix;
             shifted_matrix *= -alpha;
 
+            // shifted_matrix = I - \alpha A: coeffRef() inserts the diagonal entries that A does not store
             for ( Eigen::Index i = 0; i < shifted_matrix.rows(); ++i )
             {
-                shifted_matrix.coeffRef( i, i ) += scalar_t( 1 );
+                shifted_matrix.coeffRef( i, i ) += static_cast<scalar_t>( 1. );
             }
 
             shifted_matrix.makeCompressed();
@@ -299,22 +301,23 @@ namespace ponio::shampine_trick
 
       private:
 
-        sparse_matrix_t J_reac_;
-        sparse_matrix_t J_R_;
-        sparse_solver_t sparse_solver_;
+        // reaction Jacobian J, and J_R = I - \alpha J, whose factorization is held by sparse_solver
+        sparse_matrix_t J_reac;
+        sparse_matrix_t J_R;
+        sparse_solver_t sparse_solver;
 
         // Reuse the symbolic analysis while the sparse pattern remains fixed.
-        bool sparse_pattern_analyzed_ = false;
+        bool sparse_pattern_analyzed = false;
 
         // Select the PIROCK factorization instead of the local Shampine one.
-        bool use_external_factorization_ = false;
+        bool use_external_factorization = false;
 
         void
         analyze_pattern_if_needed()
         {
-            if ( !sparse_pattern_analyzed_ )
+            if ( !sparse_pattern_analyzed )
             {
-                sparse_solver_.analyzePattern( J_R_ );
+                sparse_solver.analyzePattern( J_R );
             }
         }
 
@@ -329,14 +332,14 @@ namespace ponio::shampine_trick
         state_t
         solve( state_t const& rhs )
         {
-            if ( use_external_factorization_ )
+            if ( use_external_factorization )
             {
                 return ::ponio::linear_algebra::linear_algebra<sparse_matrix_t>::solve_factorized( rhs );
             }
 
-            state_t solution = sparse_solver_.solve( rhs );
+            state_t solution = sparse_solver.solve( rhs );
 
-            if ( sparse_solver_.info() != Eigen::Success )
+            if ( sparse_solver.info() != Eigen::Success )
             {
                 throw std::runtime_error( "Eigen SparseLU solve failed in Shampine's trick." );
             }
@@ -372,21 +375,22 @@ namespace ponio::shampine_trick
                 "The Eigen implementation of Shampine's trick expects "
                 "Eigen::SparseMatrix<value_t>." );
 
-            J_reac_ = jacobian_reac( initial_guess );
-            J_R_    = ::ponio::linear_algebra::linear_algebra<sparse_matrix_t>::identity_minus( J_reac_, alpha );
+            // J_R = I - \alpha J
+            J_reac = jacobian_reac( initial_guess );
+            J_R    = ::ponio::linear_algebra::linear_algebra<sparse_matrix_t>::identity_minus( J_reac, alpha );
 
             analyze_pattern_if_needed();
-            sparse_solver_.factorize( J_R_ );
+            sparse_solver.factorize( J_R );
 
-            if ( sparse_solver_.info() != Eigen::Success )
+            if ( sparse_solver.info() != Eigen::Success )
             {
                 throw std::runtime_error( "Eigen SparseLU factorization failed in "
                                           "Shampine's trick." );
             }
 
             // The symbolic pattern is considered reusable only after a successful numerical factorization.
-            sparse_pattern_analyzed_    = true;
-            use_external_factorization_ = false;
+            sparse_pattern_analyzed    = true;
+            use_external_factorization = false;
         }
 
         /**
@@ -401,7 +405,7 @@ namespace ponio::shampine_trick
         void
         initialize()
         {
-            use_external_factorization_ = true;
+            use_external_factorization = true;
         }
 
         /**
@@ -422,10 +426,13 @@ namespace ponio::shampine_trick
         {
             if constexpr ( ell == 1 )
             {
+                // result = (I - \alpha J)^{-1} rhs
                 result = solve( rhs );
             }
             else if constexpr ( ell == 2 )
             {
+                // u_tmp = (I - \alpha J)^{-1} rhs
+                // result = (I - \alpha J)^{-1} u_tmp = (I - \alpha J)^{-2} rhs
                 u_tmp  = solve( rhs );
                 result = solve( u_tmp );
             }
@@ -441,7 +448,7 @@ namespace ponio::shampine_trick
         void
         finalize()
         {
-            use_external_factorization_ = false;
+            use_external_factorization = false;
         }
 
         /**

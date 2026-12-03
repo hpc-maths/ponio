@@ -215,6 +215,19 @@ namespace ponio::detail
         */
     }
 
+#ifndef IN_DOXYGEN
+    template <typename state_t, typename value_t>
+        requires( !std::ranges::range<state_t> && !requires( state_t const& state ) { state.array(); } )
+    auto error_estimate_squared( state_t const& error, state_t const& un, state_t const& unp1, value_t a_tol, value_t r_tol )
+    {
+        using namespace std;
+
+        auto const normalized_error = abs( error ) / ( a_tol + r_tol * max( abs( un ), abs( unp1 ) ) );
+
+        return normalized_error * normalized_error;
+    }
+#endif
+
     /**
      * @brief Compute the mean squared normalized error \f[\frac{1}{N}\sum_i \left( \frac{|e_i|}{a_{tol}+ r_{tol} \max(|u^n_i|,
      * |u^{n+1}_i|)}\right)^2\f]
@@ -229,19 +242,6 @@ namespace ponio::detail
      * @param a_tol    absolute tolerance
      * @param r_tol    relative tolerance
      */
-#ifndef IN_DOXYGEN
-    template <typename state_t, typename value_t>
-        requires( !std::ranges::range<state_t> && !requires( state_t const& state ) { state.array(); } )
-    auto error_estimate_squared( state_t const& error, state_t const& un, state_t const& unp1, value_t a_tol, value_t r_tol )
-    {
-        using namespace std;
-
-        auto normalized_error = abs( error ) / ( a_tol + r_tol * max( abs( un ), abs( unp1 ) ) );
-
-        return normalized_error * normalized_error;
-    }
-#endif
-
     template <typename state_t, typename value_t>
         requires std::ranges::range<state_t>
     auto
@@ -253,12 +253,14 @@ namespace ponio::detail
 
         auto n_elm = std::distance( std::ranges::cbegin( error ), last );
 
-        value_t result = static_cast<value_t>( 0 );
+        value_t result = static_cast<value_t>( 0. );
 
         using namespace std;
+        // for i=0, ..., N-1, with N = n_elm
+        // result += ( |e_i| / ( a_{tol} + r_{tol} \max( |u^n_i|, |u^{n+1}_i| ) ) )^2
         for ( auto it_error = std::ranges::cbegin( error ); it_error != last; ++it_error, ++it_un, ++it_unp1 )
         {
-            auto normalized_error = abs( *it_error ) / ( a_tol + r_tol * max( abs( *it_un ), abs( *it_unp1 ) ) );
+            auto const normalized_error = abs( *it_error ) / ( a_tol + r_tol * max( abs( *it_un ), abs( *it_unp1 ) ) );
 
             result += normalized_error * normalized_error;
         }

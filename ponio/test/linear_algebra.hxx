@@ -135,7 +135,7 @@ TEST_CASE( "shampine_trick::eigen" )
     vector_t rhs( 2 );
     rhs << 1., -2.;
 
-    // (I - alpha J)^{-1} rhs and (I - alpha J)^{-2} rhs
+    // (I - \alpha J)^{-1} rhs and (I - \alpha J)^{-2} rhs
     Eigen::MatrixXd const dense_m = Eigen::MatrixXd::Identity( 2, 2 ) - alpha * Eigen::MatrixXd( linear_algebra_test::jacobian( u ) );
     vector_t const expected_1     = dense_m.partialPivLu().solve( rhs );
     vector_t const expected_2     = dense_m.partialPivLu().solve( expected_1 );
