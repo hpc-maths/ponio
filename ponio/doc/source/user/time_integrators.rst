@@ -708,9 +708,11 @@ The PIROCK method is introduced in :footcite:t:`abdulle:2013`. It is a second-or
 
    \dot{u} = F_R(u) + F_D(u) + F_A(u),
 
-where :math:`F_R` is treated implicitly, :math:`F_D` is stabilized by a modified ROCK2 method and :math:`F_A` is treated explicitly. Ponio provides three variants: reaction-diffusion (RD, :math:`F_A=0`), diffusion-advection (DA, :math:`F_R=0`) and reaction-diffusion-advection (RDA).
+where :math:`F_R` is treated implicitly, :math:`F_D` is stabilized by a modified ROCK2 method and :math:`F_A` is treated explicitly. ponio provides three variants: reaction-diffusion (RD, :math:`F_A=0`), diffusion-advection (DA, :math:`F_R=0`) and reaction-diffusion-advection (RDA).
 
-The complete method can be written in five steps:
+PIROCK can be viewed as an additive Runge-Kutta construction combining the DIRK(2,2) scheme of Pareschi and Russo for :math:`F_R`, with :math:`\gamma=1-\frac{\sqrt{2}}{2}`, ROCK2 for :math:`F_D`, and the three-stage third-order Heun method RK(3,3) for :math:`F_A`.
+
+The method can be written in five steps:
 
 1. Diffusion stabilization procedure (modified ROCK2 method)
 
@@ -775,13 +777,39 @@ The complete method can be written in five steps:
 
 where
 
-* :math:`\gamma = 1-\frac{\sqrt{2}}{2}`;
-* :math:`\beta = 1-2\alpha P'_{s-2+\ell}(0)`;
-* :math:`J_R = I-\gamma\Delta t\frac{\partial F_R}{\partial u}(U)`;
-* :math:`\sigma_\alpha = \frac{1-\alpha}{2}+\alpha\sigma`;
-* :math:`\tau_\alpha = \frac{(\alpha-1)^2}{2}+2\alpha(1-\alpha)\sigma+\alpha^2\tau`.
+* :math:`\mu_j`, :math:`\nu_j` and :math:`\kappa_j` are the same coefficients as for the standard ROCK2 method;
+* :math:`P'_{s-2+\ell}(0)` is the derivative at zero of the stability polynomial :math:`P_{s-2+\ell}` of the underlying ROCK2 method;
+* :math:`\gamma = 1-\frac{\sqrt{2}}{2}` is the diagonal coefficient of the DIRK(2,2) reaction scheme;
+* :math:`\beta = 1-2\alpha P'_{s-2+\ell}(0)` couples the diffusion contribution to the stabilized recurrence while ensuring second order;
+* :math:`J_R = I-\gamma\Delta t\frac{\partial F_R}{\partial u}(U)` is the matrix associated with the reaction Jacobian in the implicit coupling;
+* :math:`\sigma_\alpha = \frac{1-\alpha}{2}+\alpha\sigma` and
+  :math:`\tau_\alpha = \frac{(\alpha-1)^2}{2}+2\alpha(1-\alpha)\sigma+\alpha^2\tau` are the modified ROCK2 finishing coefficients, with :math:`\sigma` and :math:`\tau` coming from the underlying ROCK2 method.
 
-The RD and DA variants are obtained directly by setting :math:`F_A=0` and :math:`F_R=0`, respectively. In particular, DA does not require an implicit reaction solve or Shampine damping.
+In particular, DA does not require an implicit reaction solve or Shampine damping.
+
+Two standard parameter choices are provided:
+
+* :math:`\ell=2` and :math:`\alpha=1`, which recovers the standard ROCK2 method in the diffusion-only case;
+* :math:`\ell=1` and :math:`\alpha=\frac{1}{2P'_{s-2+\ell}(0)}`, hence :math:`\beta=0`, for improved coupling properties.
+
+.. seealso::
+
+   See the :doc:`list of IMEX methods with extended stability method <../api/algorithm/list_alg_pirock>` in ponio for the detailed RD, DA and RDA algorithms.
+
+For a reaction-diffusion problem, define :math:`F_D`, :math:`F_R` and the reaction Jacobian :math:`\partial_u F_R` with :cpp:func:`ponio::make_imex_jacobian_problem`:
+
+.. literalinclude:: ../_static/cpp/curtiss_hirschfelder_all/pirock.cxx
+   :language: cpp
+   :lines: 1-14
+
+The fixed-step helpers are :cpp:func:`ponio::runge_kutta::pirock::pirock_a1` for :math:`\ell=2`, :math:`\alpha=1`, and :cpp:func:`ponio::runge_kutta::pirock::pirock_b0` for :math:`\ell=1`, :math:`\beta=0`. For example,
+
+.. literalinclude:: ../_static/cpp/curtiss_hirschfelder_all/pirock.cxx
+   :language: cpp
+   :lines: 16
+
+Adaptive time step and Shampine's trick
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For adaptive time stepping, one estimator is computed for each active operator:
 
@@ -797,7 +825,7 @@ For adaptive time stepping, one estimator is computed for each active operator:
                 - \frac{3}{20}\Delta t F_A(u^{(s+5)}).
    \end{aligned}
 
-Ponio uses the normalized squared RMS error
+ponio uses the normalized squared RMS error
 
 .. math::
 
@@ -807,79 +835,29 @@ Ponio uses the normalized squared RMS error
               {a_{tol}+r_{tol}\max(|u_i^n|,|u_i^{n+1}|)}
       \right)^2.
 
-The controller uses :math:`\max(E(err_D),E(err_R),E(err_A)^{2/3})` for RDA, with the inactive terms removed for RD and DA. A step is accepted when this value is smaller than one. The step-size controller also applies a safety factor, growth limits and a memory correction when the diffusion error dominates.
+For RDA, the error used by the controller is
 
-Two standard parameter choices are provided:
+.. math::
 
-* :math:`\ell=2` and :math:`\alpha=1`;
-* :math:`\ell=1` and :math:`\alpha=\frac{1}{2P'_{s-2+\ell}(0)}`, hence :math:`\beta=0`.
+   E = \max\left(E(err_D),E(err_R),E(err_A)^{2/3}\right).
 
-.. seealso::
-
-   See the :doc:`list of IMEX methods with extended stability method <../api/algorithm/list_alg_pirock>` in ponio for the detailed RD, DA and RDA algorithms.
-
-Using PIROCK in ponio
-~~~~~~~~~~~~~~~~~~~~~
-
-For a reaction-diffusion problem, define :math:`F_D`, :math:`F_R` and the reaction Jacobian :math:`\partial_u F_R` with :cpp:func:`ponio::make_imex_jacobian_problem`:
-
-.. literalinclude:: ../_static/cpp/curtiss_hirschfelder_all/pirock.cxx
-   :language: cpp
-   :lines: 1-14
-
-The fixed-step helpers are :cpp:func:`ponio::runge_kutta::pirock::pirock_a1` for :math:`\ell=2`, :math:`\alpha=1`, and :cpp:func:`ponio::runge_kutta::pirock::pirock_b0` for :math:`\ell=1`, :math:`\beta=0`. For example,
-
-.. literalinclude:: ../_static/cpp/curtiss_hirschfelder_all/pirock.cxx
-   :language: cpp
-   :lines: 16
-
-For a diffusion-advection problem, the problem contains the diffusion operator first and the advection operator second:
-
-.. code-block:: cpp
-
-   auto pb = ponio::make_problem( fd, fa );
-   auto method = ponio::runge_kutta::pirock::pirock_DA_b0();
-
-   ponio::solve( pb, method, y_0, t_span, dt, observer );
-
-The alternative fixed-step helper is :cpp:func:`ponio::runge_kutta::pirock::pirock_DA_a1`.
-
-For a reaction-diffusion-advection problem, the reaction problem is stored first, followed by diffusion and advection:
-
-.. code-block:: cpp
-
-   auto reaction = ponio::make_implicit_problem( fr, dfr );
-   auto pb = ponio::make_problem( reaction, fd, fa );
-   auto method = ponio::runge_kutta::pirock::pirock_RDA_b0();
-
-   ponio::solve( pb, method, y_0, t_span, dt, observer );
-
-The alternative fixed-step helper is :cpp:func:`ponio::runge_kutta::pirock::pirock_RDA_a1`. Operator-based reaction problems can be built in the same way with the corresponding ponio operator-problem factories.
-
-Adaptive time step and Shampine's trick
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+For RD and DA, the inactive terms are removed. A step is accepted when
+:math:`E<1`. The step-size controller also applies a safety factor, growth
+limits and a memory correction when the diffusion error dominates.
 
 The adaptive variants are selected with the ``is_embedded`` template parameter and tolerances are set with ``abs_tol`` and ``rel_tol``. For RD and RDA, the adaptive reaction estimator uses Shampine's trick; the Shampine caller is therefore passed to the method:
 
-.. code-block:: cpp
-
-   auto method = ponio::runge_kutta::pirock::pirock<1, true>(
-       ponio::runge_kutta::pirock::beta_0<double>(),
-       eig_computer,
-       ponio::shampine_trick::shampine_trick<decltype( y_0 )>() );
-
-   method.abs_tol( 1e-8 ).rel_tol( 1e-6 );
+.. literalinclude:: ../_static/cpp/curtiss_hirschfelder_all/pirock_adaptive.cxx
+   :language: cpp
+   :lines: 1-6
 
 For RDA, use :cpp:func:`ponio::runge_kutta::pirock::pirock_RDA` in the same way. Shampine's trick can also be enabled in fixed-step RD/RDA by passing the same caller with ``is_embedded=false``.
 
 DA has no reaction operator and therefore no Shampine step. Its adaptive variant is built directly with :cpp:func:`ponio::runge_kutta::pirock::pirock_DA`:
 
-.. code-block:: cpp
-
-   auto method = ponio::runge_kutta::pirock::pirock_DA<1, true>(
-       ponio::runge_kutta::pirock::beta_0<double>(), eig_computer );
-
-   method.abs_tol( 1e-8 ).rel_tol( 1e-6 );
+.. literalinclude:: ../_static/cpp/curtiss_hirschfelder_all/pirock_adaptive.cxx
+   :language: cpp
+   :lines: 7-9
 
 
 ----
