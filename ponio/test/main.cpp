@@ -10,6 +10,7 @@
 #include "iteration_info.hxx" // IWYU pragma: keep
 #include "observer.hxx"       // IWYU pragma: keep
 #include "problem.hxx"        // IWYU pragma: keep
+#include "reference.hxx"      // IWYU pragma: keep
 #include "rock.hxx"           // IWYU pragma: keep
 #include "solver.hxx"         // IWYU pragma: keep
 #include "stage_times.hxx"    // IWYU pragma: keep
