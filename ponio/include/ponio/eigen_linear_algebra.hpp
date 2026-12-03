@@ -107,14 +107,17 @@ namespace ponio::linear_algebra
      * by Shampine's trick, where the same factorized matrix may be applied more
      * than once.
      *
-     * @warning The solver and the analyzed pattern are shared by the whole
-     * process, for every matrix of type `Eigen::SparseMatrix<scalar_t>`:
+     * @warning The solver of factorize() and solve_factorized(), and its
+     * analyzed pattern, are shared by the whole process, for every matrix of
+     * type `Eigen::SparseMatrix<scalar_t>`:
      *   - the symbolic analysis is done by the first successful factorize() only,
-     *     so every matrix factorized afterwards, through factorize() or solver(),
-     *     must have the same size and the same sparsity pattern;
+     *     so every matrix factorized afterwards must have the same size and the
+     *     same sparsity pattern;
      *   - two methods, or two threads, that factorize through this backend
      *     overwrite each other's factorization between factorize() and
      *     solve_factorized().
+     *
+     * solver() does not use this shared solver.
      */
     template <typename scalar_t>
     struct linear_algebra<Eigen::SparseMatrix<scalar_t>> // NOLINT(misc-include-cleaner)
@@ -233,9 +236,11 @@ namespace ponio::linear_algebra
         /**
          * @brief Factorize a matrix and solve the associated linear system.
          *
-         * This function preserves the original linear_algebra interface. Code
-         * that needs to reuse the same factorization should call factorize()
-         * once and solve_factorized() for each right-hand side.
+         * This function preserves the original linear_algebra interface. Its
+         * factorization is local to the call: it neither uses nor changes the
+         * factorization of factorize(), so it accepts matrices of any size and
+         * pattern. Code that needs to reuse the same factorization should call
+         * factorize() once and solve_factorized() for each right-hand side.
          *
          * @param matrix matrix of the linear system
          * @param rhs    right-hand side of the linear system
@@ -245,9 +250,24 @@ namespace ponio::linear_algebra
         static vector_type
         solver( matrix_type const& matrix, vector_type const& rhs )
         {
-            factorize( matrix );
+            solver_type local_solver;
+            local_solver.compute( matrix );
 
-            return solve_factorized( rhs );
+            if ( local_solver.info() != Eigen::Success )
+            {
+                throw std::runtime_error( "Eigen SparseLU factorization failed in "
+                                          "ponio::linear_algebra." );
+            }
+
+            vector_type solution = local_solver.solve( rhs );
+
+            if ( local_solver.info() != Eigen::Success )
+            {
+                throw std::runtime_error( "Eigen SparseLU solve failed in "
+                                          "ponio::linear_algebra." );
+            }
+
+            return solution;
         }
     };
 

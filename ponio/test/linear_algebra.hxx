@@ -113,6 +113,15 @@ TEST_CASE( "linear_algebra::eigen_sparse::factorize" )
     CHECK( ( linear_algebra_t::solve_factorized( 2. * rhs ) - 2. * expected ).lpNorm<Eigen::Infinity>() <= 1e-14 );
 
     CHECK( ( linear_algebra_t::solver( m, rhs ) - expected ).lpNorm<Eigen::Infinity>() <= 1e-14 );
+
+    // solver() accepts a matrix of another size, and leaves the factorization of factorize() unchanged
+    Eigen::MatrixXd dense_m3( 3, 3 );
+    dense_m3 << 4., -1., 0., -1., 4., -1., 0.5, -1., 4.;
+    Eigen::SparseMatrix<double> const m3 = dense_m3.sparseView();
+    Eigen::VectorXd rhs3( 3 );
+    rhs3 << 1., 2., 3.;
+    CHECK( ( linear_algebra_t::solver( m3, rhs3 ) - dense_m3.partialPivLu().solve( rhs3 ) ).lpNorm<Eigen::Infinity>() <= 1e-14 );
+    CHECK( ( linear_algebra_t::solve_factorized( rhs ) - expected ).lpNorm<Eigen::Infinity>() <= 1e-14 );
 }
 
 TEST_CASE( "shampine_trick::eigen" )
