@@ -290,6 +290,13 @@ namespace ponio::shampine_trick
      * factorization already computed by the sparse linear algebra backend. In
      * both cases, every call to apply() uses the same prepared factorization.
      *
+     * The local factorization is a cache rebuilt by initialize() at every
+     * step. A copy or a move does not carry it, since `Eigen::SparseLU` can be
+     * neither copied nor moved: the new object starts without factorization,
+     * as a default-constructed one, and initialize() must be called before
+     * apply(). This keeps the object copyable and movable, which a method
+     * holding it (PIROCK) requires.
+     *
      * @tparam scalar_t type of the coefficients of the state (a column vector)
      */
     template <typename scalar_t, int size, int options, int maxrows>
@@ -311,6 +318,21 @@ namespace ponio::shampine_trick
 
         // Select the PIROCK factorization instead of the local Shampine one.
         bool use_external_factorization = false;
+
+        /**
+         * @brief Drop the cached matrices and the local factorization.
+         *
+         * The next initialize() analyzes the pattern again, which replaces the
+         * whole state of sparse_solver.
+         */
+        void
+        reset()
+        {
+            J_reac                     = sparse_matrix_t{};
+            J_R                        = sparse_matrix_t{};
+            sparse_pattern_analyzed    = false;
+            use_external_factorization = false;
+        }
 
         void
         analyze_pattern_if_needed()
@@ -337,6 +359,12 @@ namespace ponio::shampine_trick
                 return ::ponio::linear_algebra::linear_algebra<sparse_matrix_t>::solve_factorized( rhs );
             }
 
+            // sparse_pattern_analyzed is only set by a successful factorization in initialize()
+            if ( !sparse_pattern_analyzed )
+            {
+                throw std::logic_error( "Shampine's trick applied before initialize()." );
+            }
+
             state_t solution = sparse_solver.solve( rhs );
 
             if ( sparse_solver.info() != Eigen::Success )
@@ -348,6 +376,51 @@ namespace ponio::shampine_trick
         }
 
       public:
+
+        shampine_trick() = default;
+
+        /**
+         * @brief Copy constructor: the copy starts without factorization.
+         *
+         * The factorization is a cache that initialize() rebuilds, and
+         * `Eigen::SparseLU` cannot be copied.
+         */
+        shampine_trick( shampine_trick const& )
+            : shampine_trick()
+        {
+        }
+
+        /**
+         * @brief Move constructor: the new object starts without factorization.
+         *
+         * `Eigen::SparseLU` cannot be moved either.
+         */
+        shampine_trick( shampine_trick&& )
+            : shampine_trick()
+        {
+        }
+
+        /**
+         * @brief Copy assignment: drops the factorization of this object.
+         */
+        shampine_trick&
+        operator=( shampine_trick const& )
+        {
+            reset();
+            return *this;
+        }
+
+        /**
+         * @brief Move assignment: drops the factorization of this object.
+         */
+        shampine_trick&
+        operator=( shampine_trick&& )
+        {
+            reset();
+            return *this;
+        }
+
+        ~shampine_trick() = default;
 
         /**
          * @brief Initialize Shampine's trick with a locally factorized system.

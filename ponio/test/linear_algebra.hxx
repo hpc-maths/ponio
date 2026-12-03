@@ -9,12 +9,15 @@
 #include <ponio/linear_algebra.hpp>
 
 #ifdef PONIO_TESTS_WITH_EIGEN
+#include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #include <Eigen/Dense>
 #include <Eigen/Sparse>
 
 #include <ponio/eigen_linear_algebra.hpp>
+#include <ponio/runge_kutta/pirock.hpp>
 #endif
 
 TEST_CASE( "linear_algebra::identity_minus::scalar" )
@@ -170,6 +173,64 @@ TEST_CASE( "shampine_trick::eigen" )
     {
         shampine.operator()<2>( alpha, linear_algebra_test::jacobian, u, rhs, u_tmp, result );
         CHECK( ( result - expected_2 ).lpNorm<Eigen::Infinity>() <= 1e-14 );
+    }
+}
+
+TEST_CASE( "shampine_trick::eigen::copy" )
+{
+    using vector_t   = Eigen::VectorXd;
+    using shampine_t = ponio::shampine_trick::shampine_trick<vector_t>;
+
+    static_assert( std::is_copy_constructible_v<shampine_t> && std::is_copy_assignable_v<shampine_t> );
+    static_assert( std::is_move_constructible_v<shampine_t> && std::is_move_assignable_v<shampine_t> );
+
+    double const alpha = 0.5;
+    vector_t u( 2 );
+    u << 0.3, 0.7;
+    vector_t rhs( 2 );
+    rhs << 1., -2.;
+
+    // (I - \alpha J)^{-1} rhs
+    Eigen::MatrixXd const dense_m = Eigen::MatrixXd::Identity( 2, 2 ) - alpha * Eigen::MatrixXd( linear_algebra_test::jacobian( u ) );
+    vector_t const expected_1     = dense_m.partialPivLu().solve( rhs );
+
+    vector_t u_tmp( 2 );
+    vector_t result( 2 );
+
+    shampine_t shampine;
+    shampine.initialize( alpha, linear_algebra_test::jacobian, u );
+
+    SUBCASE( "a copy starts without factorization" )
+    {
+        shampine_t copy = shampine;
+        CHECK_THROWS_AS( copy.apply<1>( rhs, u_tmp, result ), std::logic_error );
+
+        copy.initialize( alpha, linear_algebra_test::jacobian, u );
+        copy.apply<1>( rhs, u_tmp, result );
+        CHECK( ( result - expected_1 ).lpNorm<Eigen::Infinity>() <= 1e-14 );
+    }
+
+    SUBCASE( "copying leaves the source factorized" )
+    {
+        shampine_t copy;
+        copy = shampine;
+
+        shampine.apply<1>( rhs, u_tmp, result );
+        CHECK( ( result - expected_1 ).lpNorm<Eigen::Infinity>() <= 1e-14 );
+    }
+
+    SUBCASE( "a PIROCK method holds it" )
+    {
+        // the factory moves Shampine's trick into the method, and a method is copied by value
+        auto eig_computer = []( auto&&, double, vector_t&, double ) -> double
+        {
+            return 1.;
+        };
+        auto method      = ponio::runge_kutta::pirock::pirock<1>( ponio::runge_kutta::pirock::beta_0<double>(), eig_computer, shampine_t() );
+        auto method_copy = method;
+
+        CHECK( decltype( method )::shampine_trick_enable );
+        CHECK( decltype( method_copy )::shampine_trick_enable );
     }
 }
 
