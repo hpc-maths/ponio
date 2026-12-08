@@ -3,7 +3,7 @@
 #
 # usage: ponio/test/reference/generate.sh [--output <dir>] [--check-order | --check-fp]
 #
-#   --output <dir>   where to write the files (default: ponio/test/reference/data); its *.csv files are removed first
+#   --output <dir>   where to write the files (default: ponio/test/reference/data); its *.json files are removed first
 #   --check-order    write nothing, print the order check of every run instead
 #   --check-fp       write nothing in the data directory: build the C++ generators again with -O3 -ffp-contract=fast
 #                    (other rounding, fused multiply-add) and compare their output with the data (compare_data.py)
@@ -116,6 +116,6 @@ fi
 
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
-rm -f "$output"/*.csv
+rm -f "$output"/*.json
 
 run_cxx "$output"

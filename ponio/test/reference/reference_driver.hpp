@@ -361,10 +361,8 @@ namespace ponio_reference
         reference_run const& r,
         run_result const& result )
     {
-        using detail::format_number;
-
         reference_data data;
-        data.add_meta( "format", "ponio-stabilized-reference 1" );
+        data.add_meta( "format", "ponio-stabilized-reference 2" );
         data.add_meta( "case", c.id );
         data.add_meta( "method", r.method_id );
         data.add_meta( "source", source );
@@ -373,22 +371,22 @@ namespace ponio_reference
         data.add_meta( "problem", c.problem );
         data.add_meta( "state_type", c.state_type );
         data.add_meta( "factory", r.factory );
-        data.add_meta( "order", std::to_string( r.order ) );
-        data.add_meta( "t0", format_number( c.t0 ) );
-        data.add_meta( "t_end", format_number( c.t_end ) );
-        data.add_meta( "adaptive", r.adaptive ? "1" : "0" );
-        data.add_meta( "dt0", format_number( r.dt0 ) );
+        data.add_meta_number( "order", static_cast<double>( r.order ) );
+        data.add_meta_number( "t0", c.t0 );
+        data.add_meta_number( "t_end", c.t_end );
+        data.add_meta_bool( "adaptive", r.adaptive );
+        data.add_meta_number( "dt0", r.dt0 );
         if ( r.adaptive )
         {
-            data.add_meta( "abs_tol", format_number( r.abs_tol ) );
-            data.add_meta( "rel_tol", format_number( r.rel_tol ) );
+            data.add_meta_number( "abs_tol", r.abs_tol );
+            data.add_meta_number( "rel_tol", r.rel_tol );
         }
         for ( auto const& [key, value] : r.metadata )
         {
             data.add_meta( key, value );
         }
 
-        auto& steps = data.add_section( "steps", step_columns( r.has_reaction ) );
+        data.steps.columns = step_columns( r.has_reaction );
         for ( auto const& a : result.attempts )
         {
             std::vector<double> row = { a.t,
@@ -405,14 +403,10 @@ namespace ponio_reference
             {
                 row.push_back( static_cast<double>( a.n_eval.jac_R ) );
             }
-            steps.rows.push_back( std::move( row ) );
+            data.steps.rows.push_back( std::move( row ) );
         }
 
-        auto& state = data.add_section( "final_state", { "u" } );
-        for ( double const x : result.final_state )
-        {
-            state.rows.push_back( { x } );
-        }
+        data.final_state = result.final_state;
 
         return data;
     }
@@ -444,7 +438,7 @@ namespace ponio_reference
     compare_to_reference( run_result const& result, reference_data const& ref, double dt_tolerance = 1e-10 )
     {
         comparison c;
-        auto const& steps = ref.section( "steps" );
+        auto const& steps = ref.steps;
 
         if ( result.attempts.size() != steps.rows.size() )
         {
@@ -493,7 +487,7 @@ namespace ponio_reference
             }
         }
 
-        auto const reference_state = ref.section( "final_state" ).column( "u" );
+        auto const& reference_state = ref.final_state;
         if ( reference_state.size() != result.final_state.size() )
         {
             if ( c.first_difference.empty() )
@@ -703,7 +697,7 @@ namespace ponio_reference
                         continue;
                     }
                     auto const result = r.execute( r.dt0, r.abs_tol, r.rel_tol );
-                    auto const path   = output / ( c.id + "_" + r.method_id + ".csv" );
+                    auto const path   = output / ( c.id + "_" + r.method_id + ".json" );
                     write_reference_data( path, make_reference_data( source, source_commit, generator, c, r, result ) );
                     std::printf( "%s: %zu attempts\n", path.string().c_str(), result.attempts.size() );
                 }

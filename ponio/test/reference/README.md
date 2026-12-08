@@ -15,8 +15,9 @@ The data come from three sources:
 
 | File | Role |
 |---|---|
-| `data/<case>_<method>.csv` | one run: its attempts and its final state |
+| `data/<case>_<method>.json` | one run: its attempts and its final state |
 | `reference_data.hpp` | reader and writer of the files |
+| `json.hpp` | JSON reader used by `reference_data.hpp` |
 | `reference_driver.hpp` | stepping loop that records the attempts, comparison with a file, order check, command line of the generators |
 | `reference_cases.hpp`, `reference_cases_eigen.hpp` | the test cases (operators, initial states, spectral radii, Jacobians) |
 | `main_runs.hpp` | the runs of `main`, shared by `gen_main.cpp` and the test `reference::main` |
@@ -24,10 +25,11 @@ The data come from three sources:
 | `generate.sh` | builds and runs the generators, or checks the data |
 | `compare_data.py` | compares two directories of files with the criteria below |
 
-`ponio_tests` reads these files back in two test cases:
+`ponio_tests` tests these files and their format in three test cases:
 
 - `reference::files` checks that every expected file is present and well formed (steps that add up to $t_{end}$, fixed step runs without rejection, finite values);
-- `reference::main` runs the methods of `main` again and compares them with their files.
+- `reference::main` runs the methods of `main` again and compares them with their files;
+- `reference::json` checks the reader and the writer of the [file format](#file-format) on small documents.
 
 ## Compare an implementation with a reference
 
@@ -37,7 +39,7 @@ Run the method with `ponio_reference::run_method`, with the problem, initial sta
 #include "reference/reference_driver.hpp"
 
 ponio_reference::eval_counters counters;   // incremented by the operators of pb
-auto const ref    = ponio_reference::read_reference_data( data_dir / "heat1d_rock2.csv" );
+auto const ref    = ponio_reference::read_reference_data( data_dir / "heat1d_rock2.json" );
 auto const result = ponio_reference::run_method( algorithm, pb, u0, ref.meta_number( "t0" ), ref.meta_number( "t_end" ),
                                                  ref.meta_number( "dt0" ), counters );
 auto const cmp    = ponio_reference::compare_to_reference( result, ref );
@@ -86,14 +88,14 @@ From the root of a checkout, in the pixi environment:
 ponio/test/reference/generate.sh
 ```
 
-The script builds the generators in `build/reference` with `-std=c++20 -O2 -ffp-contract=off`, removes the `*.csv` files of `ponio/test/reference/data`, and writes them again.
+The script builds the generators in `build/reference` with `-std=c++20 -O2 -ffp-contract=off`, removes the `*.json` files of `ponio/test/reference/data`, and writes them again.
 It runs `gen_pr107` once per case (see [Behaviour of the sources](#behaviour-of-the-sources)).
 
 ### Check the files
 
 ```bash
 ponio/test/reference/generate.sh --output /tmp/run2          # a second run: every file must be identical
-for f in ponio/test/reference/data/*.csv; do cmp "$f" "/tmp/run2/$(basename "$f")"; done
+for f in ponio/test/reference/data/*.json; do cmp "$f" "/tmp/run2/$(basename "$f")"; done
 ponio/test/reference/generate.sh --check-order               # error against a fine solution, see Validation
 ponio/test/reference/generate.sh --check-fp                  # sensitivity to rounding, see Validation
 ```
@@ -107,33 +109,70 @@ cd build && ./ponio/test/ponio_tests -tc="reference::*"
 
 ## File format
 
-A file is made of three kinds of lines:
+A file is a JSON object with three members:
 
-- `# key = value`: one metadata entry;
-- `section <name>`: the start of a table; the next line holds the comma-separated column names, each following line one row of numbers;
-- empty lines, ignored.
+- `metadata`: an object that describes the run;
+- `steps`: an object with `columns`, the names of the columns, and `rows`, one array of numbers per attempt, in order;
+- `final_state`: the array of the components of the final state.
+
+```json
+{
+    "metadata": {
+        "format": "ponio-stabilized-reference 2",
+        "case": "heat1d",
+        "method": "rock2",
+        "t0": 0,
+        "t_end": 0.10000000000000001,
+        "adaptive": false,
+        "dt0": 0.0025000000000000001
+    },
+    "steps": {
+        "columns": ["t", "dt", "accepted", "n_stages", "n_eval_D", "n_eval_R", "n_eval_A", "n_eval_fast", "n_eval_slow", "err"],
+        "rows": [
+            [0, 0.0025000000000000001, 1, 8, 8, 0, 0, 0, 0, 0], [0.0025000000000000001, 0.0025000000000000001, 1, 8, 8, 0, 0, 0, 0, 0]
+        ]
+    },
+    "final_state": [
+        0.018011047324274828, 0.03598002901296371, 0.053864977676759886, 0.071624122189336628
+    ]
+}
+```
+
+(an excerpt of `data/heat1d_rock2.json`: the file has more metadata, 40 rows and 64 components).
 
 Every number is written with `%.17g`, so it reads back exactly as a `double`.
+The generators put up to 4 rows of `steps`, or 4 components of `final_state`, on a line.
+`reference_data.hpp` reads the files with the small JSON reader of `json.hpp`, so the tests need no JSON library; in Python, `json.load` reads them.
 
-A run file has the metadata `format`, `case`, `method`, `source`, `source_commit` (last commit that changed the library in the source tree), `generator`, `problem`, `state_type`, `factory`, `order`, `t0`, `t_end`, `adaptive`, `dt0`, `abs_tol` and `rel_tol` (adaptive runs), `spectral_radius`, `n_stages`, `err`, and entries specific to the method (`l`, `alpha_beta`, `reaction_solver`, `shampine_trick`, `dimensioning`...).
-It has two sections:
+The metadata of a run file:
 
-- `steps`, one row per attempt, in order:
+| Entry | Type | Content |
+|---|---|---|
+| `format` | string | `ponio-stabilized-reference 2` |
+| `case`, `method` | string | identifiers of the case and of the run, which name the file |
+| `source`, `source_commit`, `generator` | string | source of the data, last commit that changed the library in the source tree, generator |
+| `problem`, `state_type`, `factory` | string | the problem, the type of the state, the factory call that builds the method |
+| `order` | number | order of the method |
+| `t0`, `t_end`, `dt0` | number | time interval and first step |
+| `adaptive` | boolean | `true` for an adaptive run |
+| `abs_tol`, `rel_tol` | number | tolerances, for an adaptive run only |
+| `spectral_radius`, `n_stages`, `err` | string | how the spectral radius is computed, meaning of `n_stages` and `err` for this source |
+| `l`, `alpha_beta`, `reaction_solver`, `shampine_trick`, `dimensioning`... | string | parameters specific to the method |
 
-  | Column | Meaning |
-  |---|---|
-  | `t`, `dt` | time at the start of the attempt and step of the attempt |
-  | `accepted` | 1 or 0 |
-  | `n_stages` | `info().number_of_stages` after the attempt |
-  | `n_eval_D`, `n_eval_R`, `n_eval_A` | calls to the full diffusion, reaction and advection operators |
-  | `n_eval_fast`, `n_eval_slow` | calls to the fast and slow operators of a multirate split |
-  | `err` | `info().error` after the attempt (0 for a fixed step method) |
-  | `n_jac_R` | calls to the Jacobian of the reaction (cases with a reaction) |
+The columns of `steps`:
 
-  The counters count the calls to the user functions, including the spectral radius estimation (power method of `lin`), and excluding values a method keeps from a previous attempt.
-  They can differ from `info().number_of_eval`, see [Behaviour of the sources](#behaviour-of-the-sources).
+| Column | Meaning |
+|---|---|
+| `t`, `dt` | time at the start of the attempt and step of the attempt |
+| `accepted` | 1 or 0 |
+| `n_stages` | `info().number_of_stages` after the attempt |
+| `n_eval_D`, `n_eval_R`, `n_eval_A` | calls to the full diffusion, reaction and advection operators |
+| `n_eval_fast`, `n_eval_slow` | calls to the fast and slow operators of a multirate split |
+| `err` | `info().error` after the attempt (0 for a fixed step method) |
+| `n_jac_R` | calls to the Jacobian of the reaction (cases with a reaction) |
 
-- `final_state`, one column `u`, one row per component of the state.
+The counters count the calls to the user functions, including the spectral radius estimation (power method of `lin`), and excluding values a method keeps from a previous attempt.
+They can differ from `info().number_of_eval`, see [Behaviour of the sources](#behaviour-of-the-sources).
 
 ## Stepping rule
 
@@ -240,7 +279,7 @@ The error decreases by a factor 3 (mRKC) to 10 per decade of tolerance.
 ### Sensitivity to rounding
 
 `generate.sh --check-fp` builds the C++ generators again with `-O3 -ffp-contract=fast` (fused multiply-add on aarch64, other rounding) and compares their output with the files under the comparison rules above.
-Every run passes: the largest step gap is $4.6 \times 10^{-12}$ (`heat_multirate_mrkc_embedded`) and the largest final-state gap $2.4 \times 10^{-13}$ (`heat1d_rock4`).
+Every run passes: the largest step gap is $4.6 \times 10^{-12}$ (`heat_multirate_mrkc_embedded`) and the largest final-state gap $3.1 \times 10^{-13}$ (`lin_rkc2_s10`).
 A new implementation that only reorders operations should therefore stay within the criteria; if it does not, run `--check-fp` first to tell a real difference from rounding.
 
 ## Behaviour of the sources
