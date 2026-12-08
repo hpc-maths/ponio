@@ -330,7 +330,7 @@ namespace ponio_reference
             {
                 throw std::runtime_error( "the document is not a JSON object" );
             }
-            for ( auto const& [key, v] : document.object )
+            for ( auto const& key : document.keys )
             {
                 if ( key != "metadata" && key != "steps" && key != "final_state" )
                 {
@@ -340,8 +340,11 @@ namespace ponio_reference
 
             reference_data data;
 
-            for ( auto const& [key, v] : detail::member( document, "metadata", kind::object, "the document" ).object )
+            json::value const& metadata = detail::member( document, "metadata", kind::object, "the document" );
+            for ( std::size_t i = 0; i < metadata.keys.size(); ++i )
             {
+                std::string const& key = metadata.keys[i];
+                json::value const& v   = metadata.members[i];
                 if ( v.type != kind::string && v.type != kind::number && v.type != kind::boolean )
                 {
                     throw std::runtime_error( "metadata \"" + key + "\" is not a string, a number or a boolean" );

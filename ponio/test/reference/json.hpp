@@ -16,7 +16,9 @@
  * @brief Minimal JSON reader for the numerical reference files of the stabilized methods.
  *
  * It reads any document of RFC 8259 into a tree of `value`, keeps the members of an object in file order, and rejects
- * duplicate keys. Numbers are read with `std::strtod`, so a number written with `%.17g` reads back exactly as a `double`.
+ * duplicate keys. An object holds its names and its values in two vectors: a `std::pair<std::string, value>` member
+ * would need `value` to be complete, which the constexpr destructor of `std::vector` checks in C++20 (clang with
+ * libstdc++). Numbers are read with `std::strtod`, so a number written with `%.17g` reads back exactly as a `double`.
  * The files are written by `reference_data.hpp`, which only needs `quote` from here.
  */
 namespace ponio_reference::json
@@ -40,8 +42,9 @@ namespace ponio_reference::json
         bool boolean  = false;
         double number = 0.;
         std::string string;
-        std::vector<value> array;
-        std::vector<std::pair<std::string, value>> object; // kept in file order
+        std::vector<value> array;      // elements of an array
+        std::vector<std::string> keys; // names of the members of an object, in file order
+        std::vector<value> members;    // values of the members of an object, in the order of `keys`
 
         static value
         make_boolean( bool b )
@@ -76,11 +79,11 @@ namespace ponio_reference::json
         value const*
         find( std::string const& key ) const
         {
-            for ( auto const& [k, v] : object )
+            for ( std::size_t i = 0; i < keys.size(); ++i )
             {
-                if ( k == key )
+                if ( keys[i] == key )
                 {
-                    return &v;
+                    return &members[i];
                 }
             }
             return nullptr;
@@ -242,7 +245,8 @@ namespace ponio_reference::json
                         fail( "duplicate member \"" + key + "\"" );
                     }
                     expect( ':' );
-                    v.object.emplace_back( std::move( key ), parse_value() );
+                    v.keys.push_back( std::move( key ) );
+                    v.members.push_back( parse_value() );
                 } while ( accept( ',' ) );
                 expect( '}' );
                 return v;

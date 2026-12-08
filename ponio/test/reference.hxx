@@ -156,9 +156,10 @@ TEST_CASE( "reference::json" )
         auto const v = ponio_reference::json::parse(
             R"( { "a": [1, -2.5e-3, 1E2, true, false, null], "b": { "c": "q\"b\\s\/n\nu\u00e9\ud83d\ude00" }, "d": [], "e": {} } )" );
         REQUIRE( v.type == kind::object );
-        REQUIRE( v.object.size() == 4 );
-        CHECK( v.object[0].first == "a" );
-        CHECK( v.object[3].first == "e" );
+        REQUIRE( v.keys.size() == 4 );
+        REQUIRE( v.members.size() == 4 );
+        CHECK( v.keys[0] == "a" );
+        CHECK( v.keys[3] == "e" );
 
         auto const& a = v.find( "a" )->array;
         REQUIRE( a.size() == 6 );
@@ -172,7 +173,7 @@ TEST_CASE( "reference::json" )
         // e acute and U+1F600 (a surrogate pair) in UTF-8
         CHECK( v.find( "b" )->find( "c" )->string == "q\"b\\s/n\nu\xc3\xa9\xf0\x9f\x98\x80" );
         CHECK( v.find( "d" )->array.empty() );
-        CHECK( v.find( "e" )->object.empty() );
+        CHECK( v.find( "e" )->keys.empty() );
         CHECK( v.find( "f" ) == nullptr );
     }
 
