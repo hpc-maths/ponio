@@ -9,6 +9,7 @@ attempt, which is shortened to end on t_end). The final states must agree to 1e-
 maximum norm of the reference state. Prints one line per file and exits with 1 if a file fails.
 """
 
+import json
 import pathlib
 import sys
 
@@ -18,42 +19,25 @@ MATCHING_COLUMNS = ("accepted", "n_stages")
 
 
 def read(path):
-    """Read a reference file: (metadata dict, {section: (columns, rows)})."""
-    metadata, sections, current, expecting_header = {}, {}, None, False
+    """Read a reference file: a dict with the members metadata, steps and final_state."""
     with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            if line.startswith("#"):
-                key, value = line[1:].strip().split(" = ", 1)
-                metadata[key] = value
-            elif line.startswith("section "):
-                current = line[len("section ") :]
-                sections[current] = (None, [])
-                expecting_header = True
-            elif expecting_header:
-                sections[current] = (line.split(","), [])
-                expecting_header = False
-            else:
-                sections[current][1].append([float(x) for x in line.split(",")])
-    return metadata, sections
+        return json.load(f)
 
 
 def compare(reference_path, candidate_path):
     """Return (ok, description) for one pair of run files."""
-    meta, ref = read(reference_path)
-    _, cand = read(candidate_path)
-    columns, ref_rows = ref["steps"]
-    cand_columns, cand_rows = cand["steps"]
-    if cand_columns != columns:
+    ref = read(reference_path)
+    cand = read(candidate_path)
+    columns, ref_rows = ref["steps"]["columns"], ref["steps"]["rows"]
+    cand_rows = cand["steps"]["rows"]
+    if cand["steps"]["columns"] != columns:
         return False, "different columns"
     if len(ref_rows) != len(cand_rows):
         return False, f"{len(cand_rows)} attempts instead of {len(ref_rows)}"
 
     matching = [i for i, c in enumerate(columns) if c in MATCHING_COLUMNS or c.startswith("n_eval_") or c == "n_jac_R"]
     i_dt = columns.index("dt")
-    span = abs(float(meta["t_end"]) - float(meta["t0"]))
+    span = abs(ref["metadata"]["t_end"] - ref["metadata"]["t0"])
     max_gap = 0.0
     for k, (r, c) in enumerate(zip(ref_rows, cand_rows)):
         for i in matching:
@@ -62,8 +46,8 @@ def compare(reference_path, candidate_path):
         scale = span if k + 1 == len(ref_rows) else abs(r[i_dt])
         max_gap = max(max_gap, abs(c[i_dt] - r[i_dt]) / scale)
 
-    u_ref = [row[0] for row in ref["final_state"][1]]
-    u = [row[0] for row in cand["final_state"][1]]
+    u_ref = ref["final_state"]
+    u = cand["final_state"]
     if len(u) != len(u_ref):
         return False, "final states of different sizes"
     norm = max(abs(x) for x in u_ref)
@@ -79,13 +63,11 @@ def main():
         return 2
     reference_dir, candidate_dir = map(pathlib.Path, sys.argv[1:])
     all_ok = True
-    for candidate in sorted(candidate_dir.glob("*.csv")):
+    for candidate in sorted(candidate_dir.glob("*.json")):
         reference = reference_dir / candidate.name
         if not reference.exists():
             print(f"{candidate.name:45s} MISSING in {reference_dir}")
             all_ok = False
-            continue
-        if "steps" not in read(candidate)[1]:
             continue
         ok, description = compare(reference, candidate)
         all_ok = all_ok and ok

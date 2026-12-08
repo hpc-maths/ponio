@@ -9,11 +9,13 @@
 #include <cstddef>
 #include <filesystem>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "reference/json.hpp"
 #include "reference/main_runs.hpp"
 #include "reference/reference_data.hpp"
 #include "reference/reference_driver.hpp"
@@ -41,7 +43,7 @@ namespace reference_test
         {
             for ( auto const& m : methods )
             {
-                names.insert( case_id + "_" + m + ".csv" );
+                names.insert( case_id + "_" + m + ".json" );
             }
         };
 
@@ -72,29 +74,6 @@ namespace reference_test
     }
 
     /**
-     * @brief checks the matrices, the initial state and the exact solution of a linear problem file
-     */
-    inline void
-    check_problem_file( ponio_reference::reference_data const& data )
-    {
-        auto const n = static_cast<std::size_t>( data.meta_number( "n" ) );
-        for ( std::string const name : { "diffusion_slow", "diffusion_fast", "advection_fast", "advection_slow" } )
-        {
-            INFO( "matrix ", name );
-            REQUIRE( data.has_section( name ) );
-            auto const& matrix = data.section( name );
-            CHECK( matrix.columns.size() == n );
-            CHECK( matrix.rows.size() == n );
-        }
-        for ( std::string const name : { "initial_state", "exact_solution" } )
-        {
-            INFO( "vector ", name );
-            REQUIRE( data.has_section( name ) );
-            CHECK( data.section( name ).column( "u" ).size() == n );
-        }
-    }
-
-    /**
      * @brief checks the steps and the final state of a run file
      */
     inline void
@@ -106,10 +85,7 @@ namespace reference_test
             CHECK( data.has_meta( key ) );
         }
 
-        REQUIRE( data.has_section( "steps" ) );
-        REQUIRE( data.has_section( "final_state" ) );
-
-        auto const& steps = data.section( "steps" );
+        auto const& steps = data.steps;
         for ( auto const& column : ponio_reference::step_columns( false ) )
         {
             INFO( "column ", column );
@@ -119,7 +95,7 @@ namespace reference_test
 
         double const t0       = data.meta_number( "t0" );
         double const t_end    = data.meta_number( "t_end" );
-        bool const adaptive   = data.meta( "adaptive" ) == "1";
+        bool const adaptive   = data.meta_bool( "adaptive" );
         double t              = t0;
         std::size_t n_wrong_t = 0;
         std::size_t n_bad     = 0;
@@ -160,7 +136,7 @@ namespace reference_test
         CHECK( steps.rows.back().at( steps.column_index( "accepted" ) ) == 1. );
         CHECK( close( t, t_end ) );
 
-        auto const state = data.section( "final_state" ).column( "u" );
+        auto const& state = data.final_state;
         CHECK( !state.empty() );
         CHECK( std::all_of( state.begin(),
             state.end(),
@@ -171,6 +147,164 @@ namespace reference_test
     }
 } // namespace reference_test
 
+TEST_CASE( "reference::json" )
+{
+    using kind = ponio_reference::json::value::kind;
+
+    SUBCASE( "parser" )
+    {
+        auto const v = ponio_reference::json::parse(
+            R"( { "a": [1, -2.5e-3, 1E2, true, false, null], "b": { "c": "q\"b\\s\/n\nu\u00e9\ud83d\ude00" }, "d": [], "e": {} } )" );
+        REQUIRE( v.type == kind::object );
+        REQUIRE( v.object.size() == 4 );
+        CHECK( v.object[0].first == "a" );
+        CHECK( v.object[3].first == "e" );
+
+        auto const& a = v.find( "a" )->array;
+        REQUIRE( a.size() == 6 );
+        CHECK( a[0].number == 1. );
+        CHECK( a[1].number == -2.5e-3 );
+        CHECK( a[2].number == 100. );
+        CHECK( ( a[3].type == kind::boolean && a[3].boolean ) );
+        CHECK( ( a[4].type == kind::boolean && !a[4].boolean ) );
+        CHECK( a[5].type == kind::null );
+
+        // e acute and U+1F600 (a surrogate pair) in UTF-8
+        CHECK( v.find( "b" )->find( "c" )->string == "q\"b\\s/n\nu\xc3\xa9\xf0\x9f\x98\x80" );
+        CHECK( v.find( "d" )->array.empty() );
+        CHECK( v.find( "e" )->object.empty() );
+        CHECK( v.find( "f" ) == nullptr );
+    }
+
+    SUBCASE( "malformed documents" )
+    {
+        for ( std::string const text : { "",
+                  "{",
+                  "[1,]",
+                  "[1 2]",
+                  "{\"a\": 1,}",
+                  "{\"a\": 1, \"a\": 2}",
+                  "{'a': 1}",
+                  "[01]",
+                  "[1.]",
+                  "[.5]",
+                  "[+1]",
+                  "[1e]",
+                  "[NaN]",
+                  "[Infinity]",
+                  "[tru]",
+                  "[\"\\x\"]",
+                  "[\"\\ud800\"]",
+                  "[\"a\nb\"]",
+                  "{} {}" } )
+        {
+            INFO( "document ", text );
+            CHECK_THROWS_AS( ponio_reference::json::parse( text ), std::runtime_error );
+        }
+    }
+
+    SUBCASE( "layout of a reference file" )
+    {
+        // up to 4 rows of steps, or 4 components of the final state, on a line
+        ponio_reference::reference_data data;
+        data.add_meta( "case", "x" );
+        data.add_meta_number( "t_end", 1.25 );
+        data.add_meta_bool( "adaptive", false );
+        data.steps.columns = { "t", "dt" };
+        data.steps.rows    = {
+            {0.,    0.25},
+            { 0.25, 0.25},
+            { 0.5,  0.25},
+            { 0.75, 0.25},
+            { 1.,   0.25}
+        };
+        data.final_state = { 1., 2., 3., 4., 5. };
+
+        std::string const expected = R"({
+    "metadata": {
+        "case": "x",
+        "t_end": 1.25,
+        "adaptive": false
+    },
+    "steps": {
+        "columns": ["t", "dt"],
+        "rows": [
+            [0, 0.25], [0.25, 0.25], [0.5, 0.25], [0.75, 0.25],
+            [1, 0.25]
+        ]
+    },
+    "final_state": [
+        1, 2, 3, 4,
+        5
+    ]
+}
+)";
+        CHECK( ponio_reference::to_json( data ) == expected );
+    }
+
+    SUBCASE( "round trip of a reference file" )
+    {
+        ponio_reference::reference_data data;
+        data.add_meta( "format", "ponio-stabilized-reference 2" );
+        data.add_meta( "text", "quote \" backslash \\ newline \n tab \t bell \a" );
+        data.add_meta_number( "t_end", 0.1 );
+        data.add_meta_bool( "adaptive", true );
+        data.steps.columns = { "t", "dt", "err" };
+
+        std::vector<double> const values = { 0., -0., 0.1, 1. / 3., 1e-300, 1.7976931348623157e308, -2.5e-17, 42., 1e22, 0.1 + 0.2 };
+        for ( std::size_t i = 0; i < 9; ++i )
+        {
+            data.steps.rows.push_back( { values[i], values[i + 1], -values[i] } );
+        }
+        data.final_state = values;
+
+        std::string const text = ponio_reference::to_json( data );
+        auto const back        = ponio_reference::parse_reference_data( text );
+
+        REQUIRE( back.metadata.size() == data.metadata.size() );
+        CHECK( back.meta( "format" ) == "ponio-stabilized-reference 2" );
+        CHECK( back.meta( "text" ) == data.meta( "text" ) );
+        CHECK( back.meta_number( "t_end" ) == 0.1 );
+        CHECK( back.meta_bool( "adaptive" ) );
+        CHECK_THROWS_AS( back.meta_number( "adaptive" ), std::runtime_error );
+        CHECK_THROWS_AS( back.meta( "t_end" ), std::runtime_error );
+        CHECK_THROWS_AS( back.meta( "order" ), std::out_of_range );
+
+        CHECK( back.steps.columns == data.steps.columns );
+        CHECK( back.steps.rows == data.steps.rows );
+        CHECK( back.final_state == data.final_state );
+        CHECK( std::signbit( back.final_state[1] ) );
+        CHECK( ponio_reference::to_json( back ) == text );
+    }
+
+    SUBCASE( "invalid reference files" )
+    {
+        std::string const metadata = R"("metadata": {"case": "x"})";
+        std::string const steps    = R"("steps": {"columns": ["t", "dt"], "rows": [[0, 1]]})";
+        std::string const state    = R"("final_state": [1, 2])";
+
+        CHECK_NOTHROW( ponio_reference::parse_reference_data( "{" + metadata + ", " + steps + ", " + state + "}" ) );
+        for ( std::string const& text : std::vector<std::string>{ "[]",
+                  "{" + steps + ", " + state + "}",
+                  "{" + metadata + ", " + state + "}",
+                  "{" + metadata + ", " + steps + "}",
+                  "{" + metadata + ", " + steps + ", " + state + R"(, "extra": 1})",
+                  R"({"metadata": {"case": [1]}, )" + steps + ", " + state + "}",
+                  "{" + metadata + R"(, "steps": {"columns": ["t", "dt"], "rows": [[0]]}, )" + state + "}",
+                  "{" + metadata + R"(, "steps": {"columns": ["t", "dt"], "rows": [[0, "1"]]}, )" + state + "}",
+                  "{" + metadata + R"(, "steps": {"columns": ["t", 1], "rows": []}, )" + state + "}",
+                  "{" + metadata + ", " + steps + R"(, "final_state": {}})" } )
+        {
+            INFO( "document ", text );
+            CHECK_THROWS_AS( ponio_reference::parse_reference_data( text ), std::runtime_error );
+        }
+
+        ponio_reference::reference_data data;
+        data.final_state = { std::nan( "" ) };
+        CHECK_THROWS_AS( ponio_reference::to_json( data ), std::runtime_error );
+    }
+}
+
 TEST_CASE( "reference::files" )
 {
     // read back every file of ponio/test/reference/data and check its structure
@@ -179,7 +313,7 @@ TEST_CASE( "reference::files" )
     std::set<std::string> found;
     for ( auto const& entry : std::filesystem::directory_iterator( reference_test::data_dir() ) )
     {
-        if ( entry.path().extension() == ".csv" )
+        if ( entry.path().extension() == ".json" )
         {
             found.insert( entry.path().filename().string() );
         }
@@ -193,20 +327,11 @@ TEST_CASE( "reference::files" )
         auto const data = ponio_reference::read_reference_data( reference_test::data_dir() / name );
 
         REQUIRE( data.has_meta( "format" ) );
-        CHECK( data.meta( "format" ) == "ponio-stabilized-reference 1" );
-        CHECK( name.rfind( data.meta( "case" ) + "_", 0 ) == 0 );
+        CHECK( data.meta( "format" ) == "ponio-stabilized-reference 2" );
+        CHECK( name == data.meta( "case" ) + "_" + data.meta( "method" ) + ".json" );
         CHECK( data.has_meta( "source" ) );
         CHECK( data.has_meta( "source_commit" ) );
-
-        if ( data.meta( "method" ) == "none (problem data)" )
-        {
-            reference_test::check_problem_file( data );
-        }
-        else
-        {
-            CHECK( name == data.meta( "case" ) + "_" + data.meta( "method" ) + ".csv" );
-            reference_test::check_run_file( data );
-        }
+        reference_test::check_run_file( data );
     }
 }
 
@@ -215,7 +340,7 @@ TEST_CASE( "reference::main" )
     // run again the methods of main on the cases of gen_main.cpp and compare with the recorded attempts and final states
     for ( auto const& run : ponio_reference::main_runs::runs() )
     {
-        std::string const name = run.case_id + "_" + run.method_id + ".csv";
+        std::string const name = run.case_id + "_" + run.method_id + ".json";
         INFO( "reference file ", name );
 
         auto const ref    = ponio_reference::read_reference_data( reference_test::data_dir() / name );
