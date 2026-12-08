@@ -38,12 +38,17 @@ jobs:
       - name: Generate JSON
         run: pixi run analysis_json
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           # Upload entire html directory
           path: 'html'
+          # One artifact per attempt: the artifact of a failed attempt stays attached to the run, and
+          # deploy-pages refuses to choose between two artifacts of the same name when the job is re-run
+          name: github-pages-${{ github.run_attempt }}
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
