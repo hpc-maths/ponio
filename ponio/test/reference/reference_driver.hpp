@@ -22,10 +22,10 @@
 
 #include <ponio/method.hpp>
 
-#include "reference_data.hpp"
+#include "run_data.hpp"
 
 /**
- * @brief Driver shared by the generators of reference data and by the tests that compare to them.
+ * @brief Driver of the generators of reference data: runs a method, records its attempts and writes them in a run file.
  *
  * The driver does not use `ponio::solve` nor `ponio::solver_range`: their handling of the last step changed
  * between the sources (PR #109 predates it), and they do not expose rejected attempts. It calls
@@ -351,18 +351,20 @@ namespace ponio_reference
     }
 
     /**
-     * @brief builds the content of the reference file of a run
+     * @brief builds the content of the run file of a run
      */
-    inline reference_data
-    make_reference_data( std::string const& source,
+    inline run_data
+    make_run_data( std::string const& source,
         std::string const& source_commit,
         std::string const& generator,
         reference_case const& c,
         reference_run const& r,
         run_result const& result )
     {
-        reference_data data;
-        data.add_meta( "format", "ponio-stabilized-reference 2" );
+        using detail::format_number;
+
+        run_data data;
+        data.add_meta( "format", "ponio-stabilized-run 1" );
         data.add_meta( "case", c.id );
         data.add_meta( "method", r.method_id );
         data.add_meta( "source", source );
@@ -371,15 +373,15 @@ namespace ponio_reference
         data.add_meta( "problem", c.problem );
         data.add_meta( "state_type", c.state_type );
         data.add_meta( "factory", r.factory );
-        data.add_meta_number( "order", static_cast<double>( r.order ) );
-        data.add_meta_number( "t0", c.t0 );
-        data.add_meta_number( "t_end", c.t_end );
-        data.add_meta_bool( "adaptive", r.adaptive );
-        data.add_meta_number( "dt0", r.dt0 );
+        data.add_meta( "order", std::to_string( r.order ) );
+        data.add_meta( "t0", format_number( c.t0 ) );
+        data.add_meta( "t_end", format_number( c.t_end ) );
+        data.add_meta( "adaptive", r.adaptive ? "1" : "0" );
+        data.add_meta( "dt0", format_number( r.dt0 ) );
         if ( r.adaptive )
         {
-            data.add_meta_number( "abs_tol", r.abs_tol );
-            data.add_meta_number( "rel_tol", r.rel_tol );
+            data.add_meta( "abs_tol", format_number( r.abs_tol ) );
+            data.add_meta( "rel_tol", format_number( r.rel_tol ) );
         }
         for ( auto const& [key, value] : r.metadata )
         {
@@ -409,98 +411,6 @@ namespace ponio_reference
         data.final_state = result.final_state;
 
         return data;
-    }
-
-    /**
-     * @brief outcome of the comparison of a run with a reference file
-     */
-    struct comparison
-    {
-        std::string first_difference;    /**< empty if the attempts match, otherwise a description of the first mismatch */
-        double state_distance      = 0.; /**< \f$\|u - u_{ref}\|_\infty\f$ of the final states */
-        double state_norm          = 0.; /**< \f$\|u_{ref}\|_\infty\f$ */
-        double max_dt_relative_gap = 0.; /**< largest relative gap between the steps of two matching attempts */
-    };
-
-    /**
-     * @brief compares a run with a reference file
-     *
-     * The attempts match when they are as many, with the same acceptance, number of stages and number of calls to each user
-     * function, and with steps equal to @p dt_tolerance in relative value (relative to \f$t_{end} - t_0\f$ for the last attempt,
-     * shortened to end on \f$t_{end}\f$). The final states are measured, not judged: the caller
-     * chooses the tolerance (\f$10^{-12}\f$ relative in the design of the refactoring).
-     *
-     * @param result       run to check
-     * @param ref          content of the reference file
-     * @param dt_tolerance relative tolerance on the steps
-     */
-    inline comparison
-    compare_to_reference( run_result const& result, reference_data const& ref, double dt_tolerance = 1e-10 )
-    {
-        comparison c;
-        auto const& steps = ref.steps;
-
-        if ( result.attempts.size() != steps.rows.size() )
-        {
-            c.first_difference = std::to_string( result.attempts.size() ) + " attempts instead of " + std::to_string( steps.rows.size() );
-        }
-
-        std::size_t const n = std::min( result.attempts.size(), steps.rows.size() );
-        for ( std::size_t i = 0; i < n && c.first_difference.empty(); ++i )
-        {
-            auto const& a = result.attempts[i];
-
-            auto differs = [&]( std::string const& name, double value ) -> bool
-            {
-                if ( value != steps.at( i, name ) )
-                {
-                    c.first_difference = "attempt " + std::to_string( i ) + ": " + name + " = " + detail::format_number( value )
-                                       + " instead of " + detail::format_number( steps.at( i, name ) );
-                    return true;
-                }
-                return false;
-            };
-
-            if ( differs( "accepted", a.accepted ? 1. : 0. ) || differs( "n_stages", static_cast<double>( a.n_stages ) )
-                 || differs( "n_eval_D", static_cast<double>( a.n_eval.D ) ) || differs( "n_eval_R", static_cast<double>( a.n_eval.R ) )
-                 || differs( "n_eval_A", static_cast<double>( a.n_eval.A ) ) || differs( "n_eval_fast", static_cast<double>( a.n_eval.fast ) )
-                 || differs( "n_eval_slow", static_cast<double>( a.n_eval.slow ) ) )
-            {
-                break;
-            }
-            if ( steps.has_column( "n_jac_R" ) && differs( "n_jac_R", static_cast<double>( a.n_eval.jac_R ) ) )
-            {
-                break;
-            }
-
-            // the last attempt is shortened to t_end - t: its step inherits the absolute rounding error of t, so its gap is
-            // measured relative to the time span
-            double const dt_ref   = steps.at( i, "dt" );
-            double const scale    = ( i + 1 == steps.rows.size() ) ? std::abs( ref.meta_number( "t_end" ) - ref.meta_number( "t0" ) )
-                                                                   : std::abs( dt_ref );
-            double const gap      = std::abs( a.dt - dt_ref ) / scale;
-            c.max_dt_relative_gap = std::max( c.max_dt_relative_gap, gap );
-            if ( gap > dt_tolerance )
-            {
-                c.first_difference = "attempt " + std::to_string( i ) + ": dt = " + detail::format_number( a.dt ) + " instead of "
-                                   + detail::format_number( dt_ref );
-            }
-        }
-
-        auto const& reference_state = ref.final_state;
-        if ( reference_state.size() != result.final_state.size() )
-        {
-            if ( c.first_difference.empty() )
-            {
-                c.first_difference = "final state of size " + std::to_string( result.final_state.size() ) + " instead of "
-                                   + std::to_string( reference_state.size() );
-            }
-            c.state_distance = std::numeric_limits<double>::infinity();
-            return c;
-        }
-        c.state_distance = max_distance( result.final_state, reference_state );
-        c.state_norm     = max_norm( reference_state );
-        return c;
     }
 
     /**
@@ -591,8 +501,9 @@ namespace ponio_reference
      *
      * `gen_<source> --output <dir> --source-commit <sha> [--case <id>]... [--check-order]`
      *
-     * Without `--case`, every case of the generator runs. With `--check-order`, the generator writes no file and
-     * prints the order check of every selected run instead.
+     * Without `--case`, every case of the generator runs. Each run writes the run file `<case>_<method>.csv` in the
+     * output directory. With `--check-order`, the generator writes no file and prints the order check of every selected
+     * run instead.
      */
     inline int
     generator_main( int argc,
@@ -697,8 +608,8 @@ namespace ponio_reference
                         continue;
                     }
                     auto const result = r.execute( r.dt0, r.abs_tol, r.rel_tol );
-                    auto const path   = output / ( c.id + "_" + r.method_id + ".json" );
-                    write_reference_data( path, make_reference_data( source, source_commit, generator, c, r, result ) );
+                    auto const path   = output / ( c.id + "_" + r.method_id + ".csv" );
+                    write_run_data( path, make_run_data( source, source_commit, generator, c, r, result ) );
                     std::printf( "%s: %zu attempts\n", path.string().c_str(), result.attempts.size() );
                 }
             }

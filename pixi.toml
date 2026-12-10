@@ -43,6 +43,9 @@ long_test = { cmd = "./build/ponio/test/ponio_tests", depends-on = [
 nbval = { cmd = "pytest --nbval --nbval-current-env -p no:warnings", cwd = "./ponio/notebooks", depends-on = [
   "build",
 ] }
+reference_test = { cmd = "pytest ponio/test/reference", depends-on = [
+  "build_test",
+] }
 visu = { cmd = "cmake --build ./build --target visu", depends-on = [
   "build_examples",
 ] }
