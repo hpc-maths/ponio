@@ -15,45 +15,48 @@ The data come from three sources:
 
 | File | Role |
 |---|---|
-| `data/<case>_<method>.json` | one run: its attempts and its final state |
-| `reference_data.hpp` | reader and writer of the files |
-| `json.hpp` | JSON reader used by `reference_data.hpp` |
-| `reference_driver.hpp` | stepping loop that records the attempts, comparison with a file, order check, command line of the generators |
+| `data/<case>_<method>.json` | reference file of one run: its attempts and its final state |
+| `reference_driver.hpp` | stepping loop that records the attempts, order check, command line of the generators |
+| `run_data.hpp` | writer of the run files of the generators |
 | `reference_cases.hpp`, `reference_cases_eigen.hpp` | the test cases (operators, initial states, spectral radii, Jacobians) |
-| `main_runs.hpp` | the runs of `main`, shared by `gen_main.cpp` and the test `reference::main` |
+| `main_runs.hpp` | the runs of `main` |
 | `gen_main.cpp`, `gen_pr107.cpp`, `gen_pr109.cpp` | one generator per source |
-| `generate.sh` | builds and runs the generators, or checks the data |
-| `compare_data.py` | compares two directories of files with the criteria below |
+| `generate.py` | builds and runs the generators, turns their run files into reference files, or checks the data |
+| `reference_data.py` | reads run and reference files, writes reference files, compares a run with its reference |
+| `test_reference.py` | the tests, run with pytest |
 
-`ponio_tests` tests these files and their format in three test cases:
+`pixi run reference_test` builds the tests, among them `gen_main` (CMake target `reference_gen_main`), and runs `test_reference.py` with pytest:
 
-- `reference::files` checks that every expected file is present and well formed (steps that add up to $t_{end}$, fixed step runs without rejection, finite values);
-- `reference::main` runs the methods of `main` again and compares them with their files;
-- `reference::json` checks the reader and the writer of the [file format](#file-format) on small documents.
+- `test_files` and `test_file_is_well_formed` check that every expected file is present and well formed (steps that add up to $t_{end}$, fixed step runs without rejection, finite values);
+- `test_main_runs` and `test_main` run `gen_main`, built from this checkout, and compare each run of `main` with its file;
+- `test_run_file_to_reference`, `test_non_finite_numbers_are_rejected` and `test_compare` check the conversion of a run file, the [file format](#file-format) and the comparison rules.
+
+Without pixi, build the target `reference_gen_main`, then run `pytest ponio/test/reference`; set `PONIO_BUILD_DIR` if the build directory is not `build` at the root of the repository.
 
 ## Compare an implementation with a reference
 
-Run the method with `ponio_reference::run_method`, with the problem, initial state, time interval and first step of the file, then compare:
+A C++ program runs the implementation and writes its run files, then Python compares them with the reference files:
 
-```cpp
-#include "reference/reference_driver.hpp"
+1. Write a generator like `gen_main.cpp`: a list of `ponio_reference::reference_run` (see `main_runs.hpp`) whose `execute` builds the implementation and calls `ponio_reference::run_method`, passed to `ponio_reference::generator_main`.
+   With `--output <dir>`, the generator writes one run file `<case>_<method>.csv` per run in `<dir>`.
+2. Compare each run file with its reference file:
 
-ponio_reference::eval_counters counters;   // incremented by the operators of pb
-auto const ref    = ponio_reference::read_reference_data( data_dir / "heat1d_rock2.json" );
-auto const result = ponio_reference::run_method( algorithm, pb, u0, ref.meta_number( "t0" ), ref.meta_number( "t_end" ),
-                                                 ref.meta_number( "dt0" ), counters );
-auto const cmp    = ponio_reference::compare_to_reference( result, ref );
+   ```python
+   import reference_data
 
-CHECK( cmp.first_difference.empty() );                   // attempts, stages, calls and steps
-CHECK( cmp.state_distance <= 1e-12 * cmp.state_norm );  // final state
-```
+   ok, description = reference_data.compare(
+       reference_data.read_reference("ponio/test/reference/data/heat1d_rock2.json"),
+       reference_data.read_run("<dir>/heat1d_rock2.csv"),
+   )
+   assert ok, description
+   ```
 
-`main_runs.hpp` and the test `reference::main` (`ponio/test/reference.hxx`) do this for every run of `main`.
+`gen_main.cpp` and `test_main` do this for every run of `main`.
 The metadata of each file give everything needed to rebuild the run: problem, factory call, spectral radius, step or tolerances.
 
-Rules of the comparison (`compare_to_reference`, `compare_data.py`):
+Rules of the comparison (`reference_data.compare`):
 
-- the number of attempts, the acceptance, `n_stages` and every `n_eval_*` column must be equal;
+- the number of attempts, the acceptance, `n_stages`, every `n_eval_*` column and `n_jac_R` must be equal;
 - each step must be equal to $10^{-10}$ in relative value, except the last attempt, whose step is compared relative to $t_{end} - t_0$: it is shortened to $t_{end} - t$, so it inherits the absolute rounding error of $t$, which is large relative to a short last step;
 - the final state is compared relative to $\|u_{ref}\|_\infty$ and not to $\max(1, \|u_{ref}\|_\infty)$: the final state of `lin` is about $e^{-50}$, so a criterion with $\max(1, \cdot)$ would accept anything.
 
@@ -76,35 +79,30 @@ git worktree add --detach worktree/ref-pr109 pr/109   # 5804b93
 You also need:
 
 - a C++20 compiler (`c++` by default, `CXX` to change it) and Eigen, from the pixi environment of the repository (`pixi install`, then `eval "$(pixi shell-hook)"`);
-- a Python 3 for `compare_data.py`, standard library only (`python3` by default, `PYTHON` to change it).
+- a Python 3 to run `generate.py`, standard library only.
 
-`generate.sh` finds these trees from the git layout; the environment variables listed at the top of the script override every path.
+`generate.py` finds these trees from the git layout; the environment variables listed by `generate.py --help` override every path.
 
 ### Generate
 
 From the root of a checkout, in the pixi environment:
 
 ```bash
-ponio/test/reference/generate.sh
+ponio/test/reference/generate.py
 ```
 
-The script builds the generators in `build/reference` with `-std=c++20 -O2 -ffp-contract=off`, removes the `*.json` files of `ponio/test/reference/data`, and writes them again.
+The script builds the generators in `build/reference` with `-std=c++20 -O2 -ffp-contract=off` and runs them; they write their run files in `build/reference/runs`.
+It then removes the `*.json` files of `ponio/test/reference/data` and writes one reference file per run file.
 It runs `gen_pr107` once per case (see [Behaviour of the sources](#behaviour-of-the-sources)).
 
 ### Check the files
 
 ```bash
-ponio/test/reference/generate.sh --output /tmp/run2          # a second run: every file must be identical
+ponio/test/reference/generate.py --output /tmp/run2          # a second run: every file must be identical
 for f in ponio/test/reference/data/*.json; do cmp "$f" "/tmp/run2/$(basename "$f")"; done
-ponio/test/reference/generate.sh --check-order               # error against a fine solution, see Validation
-ponio/test/reference/generate.sh --check-fp                  # sensitivity to rounding, see Validation
-```
-
-Then build and run the tests, from the build directory so that the order tests write their files there:
-
-```bash
-cmake --build build --target ponio_tests
-cd build && ./ponio/test/ponio_tests -tc="reference::*"
+ponio/test/reference/generate.py --check-order               # error against a fine solution, see Validation
+ponio/test/reference/generate.py --check-fp                  # sensitivity to rounding, see Validation
+pixi run reference_test                                      # the tests
 ```
 
 ## File format
@@ -122,29 +120,29 @@ A file is a JSON object with three members:
         "case": "heat1d",
         "method": "rock2",
         "t0": 0,
-        "t_end": 0.10000000000000001,
+        "t_end": 0.1,
         "adaptive": false,
-        "dt0": 0.0025000000000000001
+        "dt0": 0.0025
     },
     "steps": {
         "columns": ["t", "dt", "accepted", "n_stages", "n_eval_D", "n_eval_R", "n_eval_A", "n_eval_fast", "n_eval_slow", "err"],
         "rows": [
-            [0, 0.0025000000000000001, 1, 8, 8, 0, 0, 0, 0, 0], [0.0025000000000000001, 0.0025000000000000001, 1, 8, 8, 0, 0, 0, 0, 0]
+            [0, 0.0025, 1, 8, 8, 0, 0, 0, 0, 0], [0.0025, 0.0025, 1, 8, 8, 0, 0, 0, 0, 0]
         ]
     },
     "final_state": [
-        0.018011047324274828, 0.03598002901296371, 0.053864977676759886, 0.071624122189336628
+        0.018011047324274828, 0.03598002901296371, 0.053864977676759886, 0.07162412218933663
     ]
 }
 ```
 
 (an excerpt of `data/heat1d_rock2.json`: the file has more metadata, 40 rows and 64 components).
 
-Every number is written with `%.17g`, so it reads back exactly as a `double`.
-The generators put up to 4 rows of `steps`, or 4 components of `final_state`, on a line.
-`reference_data.hpp` reads the files with the small JSON reader of `json.hpp`, so the tests need no JSON library; in Python, `json.load` reads them.
+Every number is written in its shortest form that reads back exactly as a `double` (the `repr` of Python), and without a decimal point when it holds an integer.
+`generate.py` puts up to 4 rows of `steps`, or 4 components of `final_state`, on a line.
+`json.load` reads the files.
 
-The metadata of a run file:
+The metadata of a reference file:
 
 | Entry | Type | Content |
 |---|---|---|
@@ -173,6 +171,17 @@ The columns of `steps`:
 
 The counters count the calls to the user functions, including the spectral radius estimation (power method of `lin`), and excluding values a method keeps from a previous attempt.
 They can differ from `info().number_of_eval`, see [Behaviour of the sources](#behaviour-of-the-sources).
+
+### Run files
+
+A generator writes each run in a run file (`run_data.hpp`); `generate.py` turns it into a reference file, and the tests compare it with one.
+A run file holds the same data in plain text:
+
+- `# key = value`: one metadata entry, as text (`format = ponio-stabilized-run 1` first, `adaptive = 1` or `0`);
+- `section steps`: the next line holds the comma-separated column names, each following line one row of numbers;
+- `section final_state`: the next line holds `u`, each following line one component of the final state.
+
+Every number is written with `%.17g`, so it reads back exactly as a `double`.
 
 ## Stepping rule
 
@@ -257,11 +266,11 @@ Fixed step runs keep the step `dt`; adaptive runs start from `dt0 = 1e-3` with `
 
 ### Determinism
 
-Two successive runs of `generate.sh` give byte-identical files (`cmp` on the 41 files).
+Two successive runs of `generate.py` give byte-identical files (`cmp` on the 41 files).
 
 ### Order
 
-`generate.sh --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, classical RK4 with 20 000 to 40 000 steps otherwise (its distance to RK4 with half as many steps is below $5 \times 10^{-15}$).
+`generate.py --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, classical RK4 with 20 000 to 40 000 steps otherwise (its distance to RK4 with half as many steps is below $5 \times 10^{-15}$).
 A fixed step run is consistent when the slope between the last two levels whose error is above round-off ($100\,\varepsilon$ per attempt) exceeds the announced order minus 0.35; an adaptive run when its error decreases by at least a factor 2 per decade of tolerance.
 All 41 runs are consistent:
 
@@ -278,7 +287,7 @@ At their reference tolerance, the adaptive runs end with relative errors from $4
 The error decreases by a factor 3 (mRKC) to 10 per decade of tolerance.
 ### Sensitivity to rounding
 
-`generate.sh --check-fp` builds the C++ generators again with `-O3 -ffp-contract=fast` (fused multiply-add on aarch64, other rounding) and compares their output with the files under the comparison rules above.
+`generate.py --check-fp` builds the C++ generators again with `-O3 -ffp-contract=fast` (fused multiply-add on aarch64, other rounding) and compares their output with the files under the comparison rules above.
 Every run passes: the largest step gap is $4.6 \times 10^{-12}$ (`heat_multirate_mrkc_embedded`) and the largest final-state gap $3.1 \times 10^{-13}$ (`lin_rkc2_s10`).
 A new implementation that only reorders operations should therefore stay within the criteria; if it does not, run `--check-fp` first to tell a real difference from rounding.
 

@@ -15,8 +15,8 @@
 #include <ponio/runge_kutta/rock.hpp>
 
 #include "reference_cases.hpp"
-#include "reference_data.hpp"
 #include "reference_driver.hpp"
+#include "run_data.hpp"
 
 /**
  * @brief Runs of the methods of `main` (ROCK2, ROCK4, RKC2, RKL1, RKL2) on the cases `lin` and `heat1d`.
