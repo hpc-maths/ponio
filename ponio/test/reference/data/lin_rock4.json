@@ -1,0 +1,32 @@
+{
+    "metadata": {
+        "format": "ponio-stabilized-reference 2",
+        "case": "lin",
+        "method": "rock4",
+        "source": "main",
+        "source_commit": "c75d011",
+        "generator": "ponio/test/reference/gen_main.cpp",
+        "problem": "du/dt = -lambda u with lambda = 50, u(0) = 1",
+        "state_type": "double",
+        "factory": "ponio::runge_kutta::rock::rock4()",
+        "order": 4,
+        "t0": 0,
+        "t_end": 1,
+        "adaptive": false,
+        "dt0": 0.1,
+        "spectral_radius": "power method of rock.hpp (ponio::runge_kutta::rock::detail::power_method)",
+        "n_stages": "info().number_of_stages",
+        "err": "info().error, unused by a fixed step method"
+    },
+    "steps": {
+        "columns": ["t", "dt", "accepted", "n_stages", "n_eval_D", "n_eval_R", "n_eval_A", "n_eval_fast", "n_eval_slow", "err"],
+        "rows": [
+            [0, 0.1, 1, 6, 12, 0, 0, 0, 0, 0], [0.1, 0.1, 1, 6, 12, 0, 0, 0, 0, 0], [0.2, 0.1, 1, 6, 12, 0, 0, 0, 0, 0], [0.30000000000000004, 0.1, 1, 6, 12, 0, 0, 0, 0, 0],
+            [0.4, 0.1, 1, 6, 12, 0, 0, 0, 0, 0], [0.5, 0.1, 1, 6, 12, 0, 0, 0, 0, 0], [0.6, 0.1, 1, 6, 12, 0, 0, 0, 0, 0], [0.7, 0.1, 1, 6, 12, 0, 0, 0, 0, 0],
+            [0.7999999999999999, 0.1, 1, 6, 12, 0, 0, 0, 0, 0], [0.8999999999999999, 0.10000000000000009, 1, 6, 12, 0, 0, 0, 0, 0]
+        ]
+    },
+    "final_state": [
+        0.22145131243639016
+    ]
+}
