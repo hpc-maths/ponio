@@ -11,6 +11,9 @@ import os
 import sympy as sp
 import numpy as np
 
+# number of significant digits of the coefficients written in the generated code (option --Ndigit)
+Ndigit = 36
+
 
 class butcher_tableau:
     """
@@ -123,12 +126,12 @@ class butcher_tableau:
             if self.is_embedded:
                 yield 'b2', expRK_code_skeleton(self.b2, self.c)
         else:
-            yield 'A', self.A.evalf().tolist()
-            yield 'b', self.b.T.evalf().tolist()[0]
+            yield 'A', self.A.evalf(Ndigit).tolist()
+            yield 'b', self.b.T.evalf(Ndigit).tolist()[0]
             if self.is_embedded:
-                yield 'b2', self.b2.T.evalf().tolist()[0]
+                yield 'b2', self.b2.T.evalf(Ndigit).tolist()[0]
 
-        yield 'c', self.c.T.evalf().tolist()[0]
+        yield 'c', self.c.T.evalf(Ndigit).tolist()[0]
 
         yield 'is_embedded', self.is_embedded
 
@@ -425,7 +428,7 @@ def expRK_code_skeleton(X: list, c: list):
 
         if len(x.free_symbols) == 0:
             r['type'].append("value_t")
-            r['code'].append(x.evalf())
+            r['code'].append(x.evalf(Ndigit))
         else:
             r['type'].append("func_t")
             r['code'].append(
@@ -521,7 +524,7 @@ parser.add_argument('FILE', nargs='*',
                     help="Files which contain a Butcher tableau")
 parser.add_argument('-o', '--output', type=str,
                     help="Name of output file header C++")
-parser.add_argument('--Ndigit', type=int, default=36, required=False,
+parser.add_argument('--Ndigit', type=int, default=Ndigit, required=False,
                     help="number of digit in output Butcher tableau [default: 36]")
 parser.add_argument('-d', '--doc', required=False, action='store_true',
                     help="generate also Sphinx documentation (api/algorithm.rst file)")
@@ -534,6 +537,8 @@ if __name__ == '__main__':
     import jinja2
 
     args = parser.parse_args()
+
+    Ndigit = args.Ndigit
 
     if args.offline:
         doi_bib = doi_bib_offline
