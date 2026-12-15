@@ -430,10 +430,12 @@ namespace ponio::detail
         value_t
         advance( value_t tn, value_t dt, value_t t_method )
         {
+            // the method did not move the time: a rejected step of an adaptive method
             if ( t_method == tn )
             {
                 return tn;
             }
+            // the method moved the time by another step than dt (shortened inside the algorithm, as ROCK2 above 200 stages)
             if ( t_method != tn + dt )
             {
                 compensation = 0;
