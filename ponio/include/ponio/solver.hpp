@@ -92,6 +92,7 @@ namespace ponio
         problem_t& pb; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members)
         ponio::time_span<value_t> t_span;
         typename ponio::time_span<value_t>::iterator it_next_time;
+        detail::compensated_time<value_t> time_sum;
         static constexpr value_t sentinel = std::numeric_limits<value_t>::max();
 
         /**
@@ -129,6 +130,7 @@ namespace ponio
             , pb( rhs.pb )
             , t_span( rhs.t_span )
             , it_next_time( std::begin( t_span ) + std::ranges::distance( std::begin( rhs.t_span ), rhs.it_next_time ) )
+            , time_sum( rhs.time_sum )
         {
         }
 
@@ -144,6 +146,7 @@ namespace ponio
             , pb( std::move( rhs.pb ) )
             , t_span( std::move( rhs.t_span ) )
             , it_next_time( std::move( rhs.it_next_time ) )
+            , time_sum( rhs.time_sum )
         {
         }
 
@@ -164,6 +167,7 @@ namespace ponio
                 pb           = rhs.pb;
                 t_span       = rhs.t_span;
                 it_next_time = std::begin( t_span ) + std::ranges::distance( std::begin( rhs.t_span ), rhs.it_next_time );
+                time_sum     = rhs.time_sum;
             }
 
             return *this;
@@ -186,6 +190,7 @@ namespace ponio
                 pb           = std::move( rhs.pb );
                 t_span       = std::move( rhs.t_span );
                 it_next_time = std::move( rhs.it_next_time );
+                time_sum     = rhs.time_sum;
             }
 
             return *this;
@@ -201,9 +206,14 @@ namespace ponio
         void
         increment()
         {
+            value_t const tn = sol.time;
+            value_t const dt = sol.time_step;
+
             // std::tie( sol.time, sol.state, sol.time_step ) = meth( pb, sol.time, sol.state, sol.time_step );
             meth( pb, sol.time, sol.state, sol.time_step, u_tmp );
             std::swap( u_tmp, sol.state );
+
+            sol.time = time_sum.advance( tn, dt, sol.time );
         }
 
         /**
@@ -249,6 +259,7 @@ namespace ponio
                     sol.time      = *it_next_time;
                     sol.time_step = dt;
                     ++it_next_time;
+                    time_sum.reset();
                 }
             }
             else
@@ -688,6 +699,8 @@ namespace ponio
 
         auto meth = make_method<value_t>( std::forward<Algorithm_t>( algo ), un );
 
+        detail::compensated_time<value_t> time_sum;
+
         obs( current_time, un, dt );
 
         while ( current_time < last_time )
@@ -702,8 +715,10 @@ namespace ponio
                 current_dt = *it_next_time - current_time;
             }
 
+            value_t const dt_step = current_dt;
             meth( pb, current_time, un, current_dt, un1 );
             std::swap( un, un1 );
+            current_time = time_sum.advance( tn, dt_step, current_time );
 
             // a rejected step of an adaptive method does not move the time and keeps the time step it chose,
             // an accepted step that stopped on a time of t_span gives back the time step used before shortening
@@ -712,6 +727,7 @@ namespace ponio
                 current_time = *it_next_time;
                 current_dt   = dt_before;
                 ++it_next_time;
+                time_sum.reset();
             }
 
             obs( current_time, un, current_dt );

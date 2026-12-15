@@ -402,6 +402,60 @@ namespace ponio::detail
         return tn + dt * ( 1 + relative_tolerance ) >= target;
     }
 
+    /**
+     * @brief time of a solver, advanced by compensated (Kahan) summation of the time steps
+     *
+     * @tparam value_t type of time
+     *
+     * @details Adding the time steps one by one rounds each sum: after \f$n\f$ steps of \f$\Delta t\f$ the time is off by up to
+     * \f$n\f$ units in the last place, \f$10^{-12}\f$ in relative value after 40 000 steps. The last step, shortened to stop on
+     * the final time, takes this error into the duration covered by the steps. The compensation keeps the rounding error of
+     * each sum and puts it back into the next one, so that the time stays within a few units in the last place of the exact sum
+     * of the steps.
+     */
+    template <typename value_t>
+    struct compensated_time
+    {
+        value_t compensation = 0; /**< rounding error of the last sum, put back into the next one */
+
+        /**
+         * @brief time after a call to a method
+         *
+         * @param tn       time before the call
+         * @param dt       time step given to the method
+         * @param t_method time given back by the method
+         * @return \f$t^n + \Delta t\f$ by compensated summation if the method took the step \f$\Delta t\f$ (`t_method` is
+         * `tn + dt`), @p tn if it rejected the step, and @p t_method otherwise (the compensation then restarts from zero)
+         */
+        value_t
+        advance( value_t tn, value_t dt, value_t t_method )
+        {
+            if ( t_method == tn )
+            {
+                return tn;
+            }
+            if ( t_method != tn + dt )
+            {
+                compensation = 0;
+                return t_method;
+            }
+
+            value_t const step = dt - compensation;
+            value_t const t    = tn + step;
+            compensation       = ( t - tn ) - step;
+            return t;
+        }
+
+        /**
+         * @brief restarts the compensation, when the time is set to an exact value
+         */
+        void
+        reset()
+        {
+            compensation = 0;
+        }
+    };
+
     // some concepts
     template <typename T>
     concept has_identity_method = std::is_member_function_pointer_v<decltype( &T::identity )>;
