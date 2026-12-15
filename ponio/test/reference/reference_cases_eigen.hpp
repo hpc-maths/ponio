@@ -154,7 +154,7 @@ namespace ponio_reference::cases
                 5,
                 []() -> fine_solution
                 {
-                    return rk4_fine_solution( rhs, initial_state(), t0, t_end, 10000 );
+                    return rk_44_fine_solution( rhs, initial_state(), t0, t_end, 10000 );
                 } };
         }
     };
@@ -331,7 +331,7 @@ namespace ponio_reference::cases
                 5,
                 []() -> fine_solution
                 {
-                    return rk4_fine_solution( rhs, initial_state(), t0, t_end, 20000 );
+                    return rk_44_fine_solution( rhs, initial_state(), t0, t_end, 20000 );
                 } };
         }
     };

@@ -6,6 +6,8 @@
 """Regenerate the numerical references of the stabilized methods (see README.md).
 
 The C++ generators write one run file per run in <build>/runs; each one becomes a reference file of the data directory.
+Each source tree needs ponio/runge_kutta/butcher_methods.hpp, which CMake generates: generate.py runs
+ponio/code_generator.py of the tree where it is missing (SymPy, NumPy and Jinja2, from the pixi environment).
 
 Environment, with defaults that follow the layout of the worktrees of the refactoring:
   PONIO_REF_MAIN   tree whose ponio/include provides ROCK2, ROCK4, RKC2, RKL1, RKL2 (default: this checkout)
@@ -56,12 +58,27 @@ def source_trees(checkout):
     }
 
 
+def generate_butcher_methods(tree):
+    """Generate ponio/runge_kutta/butcher_methods.hpp in `tree` if it is missing, with the command CMake runs."""
+    header = tree / "ponio" / "include" / "ponio" / "runge_kutta" / "butcher_methods.hpp"
+    if header.exists():
+        return
+    print(f"generating {header}", flush=True)
+    subprocess.run(
+        [sys.executable, str(tree / "ponio" / "code_generator.py"), *sorted(map(str, (tree / "database").glob("*.json"))),
+         "-o", str(header), "--Ndigit=36", "--offline"],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
+
 def compile_generators(trees, build, flags):
     """Build the three generators in `build`."""
     cxx = os.environ.get("CXX", "c++")
     eigen_prefix = pathlib.Path(os.environ.get("EIGEN_PREFIX", os.environ.get("CONDA_PREFIX", "/usr")))
     build.mkdir(parents=True, exist_ok=True)
     for name, tree in trees.items():
+        generate_butcher_methods(tree)
         print(f"building {name} against {tree} ({git(tree, 'rev-parse', '--short', 'HEAD')})", flush=True)
         subprocess.run(
             [cxx, *flags, f"-I{tree / 'ponio' / 'include'}", "-isystem", str(eigen_prefix / "include"),

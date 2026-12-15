@@ -21,6 +21,7 @@
 #include <vector>
 
 #include <ponio/method.hpp>
+#include <ponio/runge_kutta.hpp>
 
 #include "run_data.hpp"
 
@@ -234,7 +235,7 @@ namespace ponio_reference
     }
 
     /**
-     * @brief classical RK4 with a constant step, used to compute fine reference solutions
+     * @brief solution at @p t_end of `ponio::runge_kutta::rk_44` (classical RK4 of Kutta) with @p n_steps constant steps
      *
      * @param f       autonomous right hand side, called as `f( u, du )`
      * @param u0      initial state
@@ -244,40 +245,29 @@ namespace ponio_reference
      */
     template <typename rhs_t, typename state_t>
     state_t
-    rk4( rhs_t&& f, state_t const& u0, double t0, double t_end, std::size_t n_steps )
+    rk_44_solution( rhs_t&& f, state_t const& u0, double t0, double t_end, std::size_t n_steps )
     {
         double const h = ( t_end - t0 ) / static_cast<double>( n_steps );
 
-        state_t u     = u0;
-        state_t k_1   = u0;
-        state_t k_2   = u0;
-        state_t k_3   = u0;
-        state_t k_4   = u0;
-        state_t u_tmp = u0;
+        auto meth = ::ponio::make_method<double>( ::ponio::runge_kutta::rk_44(), u0 );
+        auto pb   = [&f]( double, state_t const& u, state_t& du )
+        {
+            f( u, du );
+        };
+
+        double tn     = t0;
+        state_t un    = u0;
+        state_t u_np1 = u0;
 
         // for n=0, ..., n_steps-1
         for ( std::size_t n = 0; n < n_steps; ++n )
         {
-            // k_1 = f( u^n )
-            f( u, k_1 );
-
-            // k_2 = f( u^n + h/2 k_1 )
-            u_tmp = u + ( 0.5 * h ) * k_1;
-            f( u_tmp, k_2 );
-
-            // k_3 = f( u^n + h/2 k_2 )
-            u_tmp = u + ( 0.5 * h ) * k_2;
-            f( u_tmp, k_3 );
-
-            // k_4 = f( u^n + h k_3 )
-            u_tmp = u + h * k_3;
-            f( u_tmp, k_4 );
-
-            // u^{n+1} = u^n + h/6 ( k_1 + 2 k_2 + 2 k_3 + k_4 )
-            u = u + ( h / 6. ) * ( k_1 + 2. * k_2 + 2. * k_3 + k_4 );
+            double dt = h;
+            meth( pb, tn, un, dt, u_np1 );
+            std::swap( un, u_np1 );
         }
 
-        return u;
+        return un;
     }
 
     /**
@@ -291,15 +281,17 @@ namespace ponio_reference
     };
 
     /**
-     * @brief RK4 solution with @p n_steps and @p 2 n_steps steps; returns the finer one
+     * @brief `ponio::runge_kutta::rk_44` solution with @p n_steps and @p 2 n_steps steps; returns the finer one
      */
     template <typename rhs_t, typename state_t>
     fine_solution
-    rk4_fine_solution( rhs_t&& f, state_t const& u0, double t0, double t_end, std::size_t n_steps )
+    rk_44_fine_solution( rhs_t&& f, state_t const& u0, double t0, double t_end, std::size_t n_steps )
     {
-        auto const coarse = to_vector( rk4( f, u0, t0, t_end, n_steps ) );
-        auto const fine   = to_vector( rk4( f, u0, t0, t_end, 2 * n_steps ) );
-        return { fine, max_distance( coarse, fine ) / max_norm( fine ), "RK4 with " + std::to_string( 2 * n_steps ) + " steps" };
+        auto const coarse = to_vector( rk_44_solution( f, u0, t0, t_end, n_steps ) );
+        auto const fine   = to_vector( rk_44_solution( f, u0, t0, t_end, 2 * n_steps ) );
+        return { fine,
+            max_distance( coarse, fine ) / max_norm( fine ),
+            "ponio::runge_kutta::rk_44 with " + std::to_string( 2 * n_steps ) + " steps" };
     }
 
     /**

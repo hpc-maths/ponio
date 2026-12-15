@@ -79,7 +79,7 @@ git worktree add --detach worktree/ref-pr109 pr/109   # 5804b93
 You also need:
 
 - a C++20 compiler (`c++` by default, `CXX` to change it) and Eigen, from the pixi environment of the repository (`pixi install`, then `eval "$(pixi shell-hook)"`);
-- a Python 3 to run `generate.py`, standard library only.
+- a Python 3 with SymPy, NumPy and Jinja2, from the same pixi environment: the driver uses `ponio::runge_kutta::rk_44`, so every source tree needs `butcher_methods.hpp`, and `generate.py` generates it with `ponio/code_generator.py` in each tree where it is missing, as CMake does.
 
 `generate.py` finds these trees from the git layout; the environment variables listed by `generate.py --help` override every path.
 
@@ -270,7 +270,7 @@ Two successive runs of `generate.py` give byte-identical files (`cmp` on the 41 
 
 ### Order
 
-`generate.py --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, classical RK4 with 20 000 to 40 000 steps otherwise (its distance to RK4 with half as many steps is below $5 \times 10^{-15}$).
+`generate.py --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, `ponio::runge_kutta::rk_44` (classical RK4) with 20 000 to 40 000 steps otherwise (its distance to the same computation with half as many steps is below $10^{-14}$).
 A fixed step run is consistent when the slope between the last two levels whose error is above round-off ($100\,\varepsilon$ per attempt) exceeds the announced order minus 0.35; an adaptive run when its error decreases by at least a factor 2 per decade of tolerance.
 All 41 runs are consistent:
 
