@@ -273,7 +273,7 @@ Two successive runs of `generate.py` give byte-identical files (`cmp` on the 41 
 
 ### Order
 
-`generate.py --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, `ponio::runge_kutta::rk_44` (classical RK4) with 20 000 to 40 000 steps otherwise, through `ponio::make_solver_range` of the source. Its distance to the same computation with half as many steps is $4.8 \times 10^{-15}$ (`bruss_rda`) to $4.7 \times 10^{-13}$ (`nagumo_rd`): the solvers of PR #107 and PR #109 sum the time steps without compensation, so the shortened last step carries the rounding of $t$ (PR #122).
+`generate.py --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, `ponio::runge_kutta::rk_44` (classical RK4) with 20 000 to 40 000 steps otherwise, through `ponio::solve` of the source. Its distance to the same computation with half as many steps is $4.8 \times 10^{-15}$ (`bruss_rda`) to $4.7 \times 10^{-13}$ (`nagumo_rd`): the solvers of PR #107 and PR #109 sum the time steps without compensation, so the shortened last step carries the rounding of $t$ (PR #122).
 A fixed step run is consistent when the slope between the last two levels whose error is above round-off ($100\,\varepsilon$ per attempt) exceeds the announced order minus 0.35; an adaptive run when its error decreases by at least a factor 2 per decade of tolerance.
 All 41 runs are consistent:
 

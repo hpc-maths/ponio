@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include <ponio/observer.hpp>
 #include <ponio/runge_kutta.hpp>
 #include <ponio/solver.hpp>
 #include <ponio/time_span.hpp>
@@ -220,7 +221,7 @@ namespace ponio_reference
     /**
      * @brief solution at @p t_end of `ponio::runge_kutta::rk_44` (classical RK4 of Kutta) with steps \f$(t_{end} - t_0)/n_{steps}\f$
      *
-     * The solution is computed with `ponio::make_solver_range` of the source, which shortens the last step to end on \f$t_{end}\f$.
+     * The solution is computed with `ponio::solve` of the source, which shortens the last step to end on \f$t_{end}\f$.
      *
      * @param f       autonomous right hand side, called as `f( u, du )`
      * @param u0      initial state
@@ -239,15 +240,12 @@ namespace ponio_reference
             f( u, du );
         };
 
-        auto range = ::ponio::make_solver_range( pb, ::ponio::runge_kutta::rk_44(), u0, ::ponio::time_span<double>{ t0, t_end }, h );
-        auto& it   = range.begin();
-
-        while ( it->time < t_end )
-        {
-            ++it;
-        }
-
-        return it->state;
+        return ::ponio::solve( pb,
+            ::ponio::runge_kutta::rk_44(),
+            u0,
+            ::ponio::time_span<double>{ t0, t_end },
+            h,
+            ::ponio::observer::null_observer() );
     }
 
     /**
