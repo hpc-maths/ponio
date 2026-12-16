@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <limits>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -79,6 +80,20 @@ namespace solver_test
         // explicit Euler method evaluates the right hand side once per step
         CHECK( record.n_eval == expected.size() - 1 );
     }
+
+    // largest distance, in units in the last place, between the time after k steps and k dt (correctly rounded product)
+    inline double
+    max_ulps_from_multiples( std::vector<double> const& times, double dt )
+    {
+        double max_ulps = 0.;
+        for ( std::size_t k = 1; k + 1 < times.size(); ++k )
+        {
+            double const expected = static_cast<double>( k ) * dt;
+            double const ulp      = std::nextafter( expected, std::numeric_limits<double>::infinity() ) - expected;
+            max_ulps              = std::max( max_ulps, std::abs( times[k] - expected ) / ulp );
+        }
+        return max_ulps;
+    }
 } // namespace solver_test
 
 TEST_CASE( "solver::time_span" )
@@ -117,6 +132,33 @@ TEST_CASE( "solver::time_span" )
         std::vector<double> const expected = { 0., 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1. };
         solver_test::check_times( solver_test::solve_times( { 0., 1. }, 0.1 ), expected );
         solver_test::check_times( solver_test::range_times( { 0., 1. }, 0.1 ), expected );
+    }
+}
+
+TEST_CASE( "solver::time_sum" )
+{
+    // a plain sum of 40 000 time steps drifts by about 9 000 units in the last place, and the last step, shortened to stop on
+    // the final time, takes this error into the duration covered by the steps
+    std::size_t const n_steps = 40000;
+    double const t_end        = 0.5;
+    double const dt           = t_end / static_cast<double>( n_steps );
+
+    auto const check = [&]( solver_test::run_record const& record )
+    {
+        REQUIRE( record.times.size() == n_steps + 1 );
+        CHECK( solver_test::max_ulps_from_multiples( record.times, dt ) <= 1. );
+        CHECK( record.times.back() == t_end );
+        CHECK( record.n_eval == n_steps );
+    };
+
+    SUBCASE( "solve" )
+    {
+        check( solver_test::solve_times( { 0., t_end }, dt ) );
+    }
+
+    SUBCASE( "solver_range" )
+    {
+        check( solver_test::range_times( { 0., t_end }, dt ) );
     }
 }
 
