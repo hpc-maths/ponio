@@ -7,7 +7,7 @@ The data come from three sources:
 
 | Source | Methods | Generator |
 |---|---|---|
-| `main` (`ponio/include` at c75d011) | ROCK2, ROCK4, RKC2, RKL1, RKL2 | `gen_main.cpp` |
+| `main` (`ponio/include` at 7db4127) | ROCK2, ROCK4, RKC2, RKL1, RKL2 | `gen_main.cpp` |
 | PR #107 (`ponio/include` at 003e478) | PIROCK RD, DA and RDA | `gen_pr107.cpp` |
 | PR #109 (`ponio/include` at 5804b93) | mRKC, mROCK2, RKC1 | `gen_pr109.cpp` |
 
@@ -16,7 +16,7 @@ The data come from three sources:
 | File | Role |
 |---|---|
 | `data/<case>_<method>.json` | reference file of one run: its attempts and its final state |
-| `reference_driver.hpp` | stepping loop that records the attempts, order check, command line of the generators |
+| `reference_driver.hpp` | runs a method with `ponio::make_solver_range` and records its attempts, order check, command line of the generators |
 | `run_data.hpp` | writer of the run files of the generators |
 | `reference_cases.hpp`, `reference_cases_eigen.hpp` | the test cases (operators, initial states, spectral radii, Jacobians) |
 | `main_runs.hpp` | the runs of `main` |
@@ -185,13 +185,16 @@ Every number is written with `%.17g`, so it reads back exactly as a `double`.
 
 ## Stepping rule
 
-`run_method` does not use `ponio::solve`: the handling of the last step differs between the sources, and the solver does not expose rejected attempts.
-It calls `ponio::make_method` and the call operator of `ponio::method`, which have the same interface in every source:
+`run_method` steps with `ponio::make_solver_range` of the source it is built against, so the last step and the time follow the rules of that source.
+One increment of the iterator is one attempt:
 
-1. An attempt starts at $t$ with step $\Delta t$. If $t + \Delta t(1 + 10^{-6}) \geq t_{end}$, the step is shortened to $t_{end} - t$ (the rule of `ponio::detail::step_reaches`).
-2. After the call, the new current state is the one the method left in its output argument, whether the attempt was accepted or not.
-3. An accepted attempt moves the time; the last one sets it to $t_{end}$ exactly.
-4. An adaptive method proposes the next step in its step argument; a fixed step method keeps its step.
+1. An attempt starts at the time $t$ of the iterator with its step $\Delta t$. The solver shortens the step to $t_{end} - t$ when it reaches $t_{end}$: if $t + \Delta t(1 + 10^{-6}) \geq t_{end}$ (`ponio::detail::step_reaches`) in `main` and PR #107, if $t + \Delta t > t_{end}$ in PR #109.
+2. An accepted attempt moves the time, a rejected one keeps it; the last accepted attempt sets the time to $t_{end}$ exactly.
+3. The time is the compensated sum of the steps in `main` (PR #122) and the plain sum in PR #107 and PR #109.
+4. An adaptive method proposes the next step; a fixed step method keeps its step.
+
+The iterator does not show the step given to the method, so the driver deduces it: $t_{end} - t$ for the attempt that ends on $t_{end}$, $\Delta t$ otherwise.
+It stops with an error on a rejected attempt that could reach $t_{end}$, whose step it cannot tell, and on an accepted attempt whose step differs from the one given to the method (a method that shortens its step internally); no reference run does either.
 
 ## Cases
 
@@ -270,14 +273,14 @@ Two successive runs of `generate.py` give byte-identical files (`cmp` on the 41 
 
 ### Order
 
-`generate.py --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, `ponio::runge_kutta::rk_44` (classical RK4) with 20 000 to 40 000 steps otherwise (its distance to the same computation with half as many steps is below $10^{-14}$).
+`generate.py --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, `ponio::runge_kutta::rk_44` (classical RK4) with 20 000 to 40 000 steps otherwise, through `ponio::make_solver_range` of the source. Its distance to the same computation with half as many steps is $4.8 \times 10^{-15}$ (`bruss_rda`) to $4.7 \times 10^{-13}$ (`nagumo_rd`): the solvers of PR #107 and PR #109 sum the time steps without compensation, so the shortened last step carries the rounding of $t$ (PR #122).
 A fixed step run is consistent when the slope between the last two levels whose error is above round-off ($100\,\varepsilon$ per attempt) exceeds the announced order minus 0.35; an adaptive run when its error decreases by at least a factor 2 per decade of tolerance.
 All 41 runs are consistent:
 
 | Case | Error at the reference step | Last slope |
 |---|---|---|
-| `lin` | $10^{16}$ to $10^{21}$ relative to $e^{-50}$ ($\lambda\Delta t = 5$ is far from the asymptotic regime) | 2.000 (ROCK2, RKC2, RKL2), 4.006 (ROCK4), 0.995 (RKL1) |
-| `heat1d` | $4.5 \times 10^{-5}$ (ROCK2), $4.5 \times 10^{-11}$ (ROCK4), $7.5 \times 10^{-5}$ (RKC2), $1.3 \times 10^{-2}$ and $3.7 \times 10^{-3}$ (RKL1), $3.6 \times 10^{-5}$ and $2.7 \times 10^{-6}$ (RKL2) | 2.001, 3.796, 2.001, 1.001, 1.000, 2.001, 2.000 |
+| `lin` | $10^{16}$ to $10^{21}$ relative to $e^{-50}$ ($\lambda\Delta t = 5$ is far from the asymptotic regime) | 2.000 (ROCK2, RKC2, RKL2), 4.009 (ROCK4), 0.995 (RKL1) |
+| `heat1d` | $4.5 \times 10^{-5}$ (ROCK2), $4.5 \times 10^{-11}$ (ROCK4), $7.5 \times 10^{-5}$ (RKC2), $1.3 \times 10^{-2}$ and $3.7 \times 10^{-3}$ (RKL1), $3.6 \times 10^{-5}$ and $2.7 \times 10^{-6}$ (RKL2) | 2.001, 3.672, 2.001, 1.001, 1.000, 2.001, 2.000 |
 | `nagumo_rd` | $2.3$ to $5.1 \times 10^{-3}$ | 1.991 to 2.004 |
 | `advdiff_da` | $1.3$ to $2.2 \times 10^{-4}$ | 2.002 to 2.003 |
 | `bruss_rda` | $6.6 \times 10^{-7}$ to $4.4 \times 10^{-6}$ | 1.987 to 2.008 |
@@ -288,7 +291,7 @@ The error decreases by a factor 3 (mRKC) to 10 per decade of tolerance.
 ### Sensitivity to rounding
 
 `generate.py --check-fp` builds the C++ generators again with `-O3 -ffp-contract=fast` (fused multiply-add on aarch64, other rounding) and compares their output with the files under the comparison rules above.
-Every run passes: the largest step gap is $4.6 \times 10^{-12}$ (`heat_multirate_mrkc_embedded`) and the largest final-state gap $3.1 \times 10^{-13}$ (`lin_rkc2_s10`).
+Every run passes: the largest step gap is $4.6 \times 10^{-12}$ (`heat_multirate_mrkc_embedded`) and the largest final-state gap $3.2 \times 10^{-13}$ (`heat1d_rock4`).
 A new implementation that only reorders operations should therefore stay within the criteria; if it does not, run `--check-fp` first to tell a real difference from rounding.
 
 ## Behaviour of the sources
@@ -298,5 +301,5 @@ The generators only call the public API of each source, but some behaviours shap
 - **Shampine's trick of PR #107 cannot be copied.** `ponio::shampine_trick::shampine_trick<Eigen::VectorXd>` holds an `Eigen::SparseLU`, which is neither copyable nor movable (Eigen 3.4 and 5), so no PIROCK built with it can be returned by a factory or copied by `ponio::make_method`. On the matrix path, PIROCK calls `initialize()` (which selects the factorization left by the reaction stages), `apply<l>` and `finalize()`. `gen_pr107.cpp` passes `external_factorization_shampine` instead, which does what `shampine_trick<Eigen::VectorXd>` does after `initialize()`, through the public `linear_algebra<Eigen::SparseMatrix<double>>::solve_factorized`.
 - **The sparse solver of PR #107 is global.** `linear_algebra<Eigen::SparseMatrix<double>>` keeps its `SparseLU` and its "pattern analyzed" flag in static storage, so problems with different sparsity patterns cannot share a process: `gen_pr107` runs one case per process.
 - **`info().number_of_eval` can differ from the calls.** The embedded ROCK2 of `main` adds one evaluation that it does not make (`rock.hpp`, `_info.number_of_eval += 1` in the embedded branch); mROCK2 of PR #109 derives its counts from it (40 fast and 4 slow calls reported for 30 and 3). The files count the calls themselves.
-- **The PR #109 solver predates the last-step rule of `main`.** This is why the driver has its own stepping loop instead of `ponio::solve`.
+- **The solvers differ between the sources.** PR #109 predates the last-step rule of `main` (PR #112), PR #107 and PR #109 predate the compensated sum of the time steps (PR #122). The driver uses the solver of each source, so the files record what `ponio::make_solver_range` of that source does.
 - **The reaction stages of PR #107 keep the last reaction value of the Newton iteration.** `pirock_newton` returns the iterate after the last correction without evaluating $F_R$ on it, and PIROCK uses the value of the previous iterate. The difference is of the order of the last correction (below $10^{-10}$ in mean absolute value), which is not negligible against $10^{-12}$: an implementation must keep this rule to match.

@@ -20,25 +20,23 @@
 #include <utility>
 #include <vector>
 
-#include <ponio/method.hpp>
 #include <ponio/runge_kutta.hpp>
+#include <ponio/solver.hpp>
+#include <ponio/time_span.hpp>
 
 #include "run_data.hpp"
 
 /**
  * @brief Driver of the generators of reference data: runs a method, records its attempts and writes them in a run file.
  *
- * The driver does not use `ponio::solve` nor `ponio::solver_range`: their handling of the last step changed
- * between the sources (PR #109 predates it), and they do not expose rejected attempts. It calls
- * `ponio::make_method` and the call operator of `ponio::method`, which have the same interface in every source,
- * with the following rule:
+ * The driver steps with `ponio::make_solver_range` of the source it is built against, so the last step and the sum
+ * of the steps follow the rules of that source: PR #109 predates the last step rule of `ponio::detail::step_reaches`
+ * (PR #112), PR #107 and PR #109 predate the compensated sum of the steps (PR #122). One increment of the iterator
+ * is one attempt:
  *
- * - an attempt starts at \f$t\f$ with step \f$\Delta t\f$; if \f$t + \Delta t(1 + 10^{-6}) \geq t_{end}\f$,
- *   the attempt is shortened to \f$\Delta t = t_{end} - t\f$ (same rule as `ponio::detail::step_reaches`);
- * - after the call, the new current state is the one the method left in its output argument, whether the attempt
- *   was accepted or rejected (all methods swap or copy \f$u^n\f$ there on a rejection);
- * - an accepted attempt moves the time; the last accepted attempt sets it to \f$t_{end}\f$ exactly;
- * - an adaptive method proposes the next step in its time step argument; a fixed step method keeps its step.
+ * - it starts at the time of the current solution with its step, shortened by the solver to end on \f$t_{end}\f$;
+ * - an accepted attempt moves the time, a rejected one keeps it;
+ * - an adaptive method proposes the next step, a fixed step method keeps its step.
  */
 namespace ponio_reference
 {
@@ -157,85 +155,72 @@ namespace ponio_reference
     {
         static constexpr std::size_t max_attempts = 100000;
 
-        auto meth                  = ::ponio::make_method<double>( algorithm, u0 );
-        constexpr bool is_adaptive = decltype( meth )::is_embedded;
+        auto range                 = ::ponio::make_solver_range( pb, algorithm, u0, ::ponio::time_span<double>{ t0, t_end }, dt0 );
+        auto& it                   = range.begin();
+        constexpr bool is_adaptive = std::remove_cvref_t<decltype( it.meth )>::is_embedded;
 
         run_result result;
 
         // stepping variables:
-        // | variable | mathematic representation                                         |
-        // |----------|-------------------------------------------------------------------|
-        // | tn       | $t^n$, moved by the method on an accepted attempt                 |
-        // | dt       | $\Delta t$ of the next attempt                                    |
-        // | un       | $u^n$                                                             |
-        // | u_np1    | $u^{n+1}$ left by the method, $u^n$ again on a rejected attempt   |
-        // | dt_step  | step given to the method; an adaptive method returns the next one |
+        // | variable | mathematic representation                                                  |
+        // |----------|----------------------------------------------------------------------------|
+        // | it->time | $t^n$, compensated sum of the accepted steps, moved by the solver          |
+        // | t_start  | $t^n$ at the beginning of the attempt                                      |
+        // | dt       | $\Delta t$ held by the solver before the attempt                           |
+        // | dt_try   | step given to the method: $\Delta t$, or $t_{end} - t^n$ on the last step  |
 
-        double tn     = t0;
-        double dt     = dt0;
-        state_t un    = u0;
-        state_t u_np1 = u0;
-
-        while ( tn < t_end )
+        while ( it->time < t_end )
         {
             if ( result.attempts.size() >= max_attempts )
             {
                 throw std::runtime_error( "too many attempts" );
             }
-            if ( !( dt > 0. ) || dt < 1e-14 * std::max( 1., std::abs( t_end ) ) )
+            if ( !( it->time_step > 0. ) || it->time_step < 1e-14 * std::max( 1., std::abs( t_end ) ) )
             {
                 throw std::runtime_error( "time step too small" );
             }
 
-            // the last attempt is shortened to end on t_end, as in ponio::detail::step_reaches
-            bool const last      = tn + dt * ( 1. + 1e-6 ) >= t_end;
-            double const t_start = tn;
-            double dt_step       = last ? t_end - tn : dt;
-            double const dt_try  = dt_step;
+            double const t_start = it->time;
+            double const dt      = it->time_step;
 
             counters.reset();
-            meth( pb, tn, un, dt_step, u_np1 );
+            ++it;
 
-            auto const& info    = meth.info();
+            auto const& info    = it.info();
             bool const accepted = info.success;
 
-            if ( accepted && tn != t_start + dt_try )
+            // the solver shortens the last step to stop on t_end and then sets the time to t_end exactly
+            double const dt_try = ( accepted && it->time == t_end ) ? t_end - t_start : dt;
+
+            if ( accepted && std::abs( ( it->time - t_start ) - dt_try ) > 1e-10 * dt_try )
             {
                 // a method may shorten the step internally (more than 200 ROCK2 stages for instance): the recorded step would
                 // then be wrong, so a reference configuration must avoid it
                 throw std::runtime_error( "the method changed the step of an accepted attempt" );
             }
+            if ( !accepted && t_start + dt * ( 1. + 1e-6 ) >= t_end )
+            {
+                // the step given to the method is not visible from the solver on a rejected attempt: dt, or t_end - t_start if
+                // the solver shortened it, so a reference configuration must avoid it
+                throw std::runtime_error( "a rejected attempt on the last step" );
+            }
+            if ( !is_adaptive && !accepted )
+            {
+                throw std::runtime_error( "a fixed step method rejected a step" );
+            }
 
             result.attempts.push_back(
                 attempt_record{ t_start, dt_try, accepted, info.number_of_stages, counters, static_cast<double>( info.error ) } );
-
-            // u_np1 becomes the current state, whether the attempt was accepted or not
-            std::swap( un, u_np1 );
-
-            if ( accepted && last )
-            {
-                tn = t_end;
-            }
-
-            if constexpr ( is_adaptive )
-            {
-                dt = dt_step;
-            }
-            else // ! is_adaptive
-            {
-                if ( !accepted )
-                {
-                    throw std::runtime_error( "a fixed step method rejected a step" );
-                }
-            }
         }
 
-        result.final_state = to_vector( un );
+        result.final_state = to_vector( it->state );
         return result;
     }
 
     /**
-     * @brief solution at @p t_end of `ponio::runge_kutta::rk_44` (classical RK4 of Kutta) with @p n_steps constant steps
+     * @brief solution at @p t_end of `ponio::runge_kutta::rk_44` (classical RK4 of Kutta) with steps \f$(t_{end} - t_0)/n_{steps}\f$
+     *
+     * The solution is computed with `ponio::make_solver_range` of the source, which shortens the last step to end on \f$t_{end}\f$.
      *
      * @param f       autonomous right hand side, called as `f( u, du )`
      * @param u0      initial state
@@ -249,25 +234,20 @@ namespace ponio_reference
     {
         double const h = ( t_end - t0 ) / static_cast<double>( n_steps );
 
-        auto meth = ::ponio::make_method<double>( ::ponio::runge_kutta::rk_44(), u0 );
-        auto pb   = [&f]( double, state_t const& u, state_t& du )
+        auto pb = [&f]( double, state_t const& u, state_t& du )
         {
             f( u, du );
         };
 
-        double tn     = t0;
-        state_t un    = u0;
-        state_t u_np1 = u0;
+        auto range = ::ponio::make_solver_range( pb, ::ponio::runge_kutta::rk_44(), u0, ::ponio::time_span<double>{ t0, t_end }, h );
+        auto& it   = range.begin();
 
-        // for n=0, ..., n_steps-1
-        for ( std::size_t n = 0; n < n_steps; ++n )
+        while ( it->time < t_end )
         {
-            double dt = h;
-            meth( pb, tn, un, dt, u_np1 );
-            std::swap( un, u_np1 );
+            ++it;
         }
 
-        return un;
+        return it->state;
     }
 
     /**
