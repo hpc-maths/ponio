@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <valarray>
 #include <vector>
 
 /**
@@ -43,7 +44,7 @@ namespace ponio_reference
     {
         std::vector<std::pair<std::string, std::string>> metadata; // kept in file order
         table steps;                                               // one row per attempt
-        std::vector<double> final_state;
+        std::valarray<double> final_state;
 
         /**
          * @brief adds a metadata entry

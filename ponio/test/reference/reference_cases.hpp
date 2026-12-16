@@ -146,15 +146,9 @@ namespace ponio_reference::cases
                     double const s        = std::sin( std::numbers::pi * dx / 2. );
                     double const lambda_1 = -4. / ( dx * dx ) * s * s;
 
-                    auto u = to_vector( initial_state() );
-
-                    // for i=0, ..., N-1
-                    for ( auto& u_i : u )
-                    {
-                        u_i *= std::exp( lambda_1 * ( t_end - t0 ) );
-                    }
-
-                    return fine_solution{ u, 0., "exact solution of the semi-discrete problem" };
+                    return fine_solution{ initial_state() * std::exp( lambda_1 * ( t_end - t0 ) ),
+                        0.,
+                        "exact solution of the semi-discrete problem" };
                 } };
         }
     };

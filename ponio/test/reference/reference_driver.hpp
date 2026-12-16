@@ -18,6 +18,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <valarray>
 #include <vector>
 
 #include <ponio/observer.hpp>
@@ -82,15 +83,15 @@ namespace ponio_reference
     struct run_result
     {
         std::vector<attempt_record> attempts;
-        std::vector<double> final_state;
+        std::valarray<double> final_state;
     };
 
     /**
-     * @brief copies a state (scalar or range) into a vector of doubles
+     * @brief copies a state (scalar or range) into a valarray of doubles
      */
     template <typename state_t>
-    std::vector<double>
-    to_vector( state_t const& u )
+    std::valarray<double>
+    to_valarray( state_t const& u )
     {
         if constexpr ( std::is_arithmetic_v<state_t> )
         {
@@ -98,45 +99,37 @@ namespace ponio_reference
         }
         else
         {
-            std::vector<double> values;
+            std::valarray<double> values( static_cast<std::size_t>( u.size() ) );
+            std::size_t i = 0;
             for ( auto const& x : u )
             {
-                values.push_back( static_cast<double>( x ) );
+                values[i++] = static_cast<double>( x );
             }
             return values;
         }
     }
 
     /**
-     * @brief maximum norm of a vector
+     * @brief maximum norm of a state
      */
     inline double
-    max_norm( std::vector<double> const& u )
+    max_norm( std::valarray<double> const& u )
     {
-        double norm = 0.;
-        for ( double const x : u )
-        {
-            norm = std::max( norm, std::abs( x ) );
-        }
-        return norm;
+        return u.size() == 0 ? 0. : std::abs( u ).max();
     }
 
     /**
-     * @brief maximum norm of the difference of two vectors of the same size
+     * @brief maximum norm of the difference of two states of the same size
      */
     inline double
-    max_distance( std::vector<double> const& u, std::vector<double> const& v )
+    max_distance( std::valarray<double> const& u, std::valarray<double> const& v )
     {
+        // an arithmetic operation on valarrays of different sizes is undefined behaviour
         if ( u.size() != v.size() )
         {
             throw std::invalid_argument( "states of different sizes" );
         }
-        double norm = 0.;
-        for ( std::size_t i = 0; i < u.size(); ++i )
-        {
-            norm = std::max( norm, std::abs( u[i] - v[i] ) );
-        }
-        return norm;
+        return max_norm( u - v );
     }
 
     /**
@@ -214,7 +207,7 @@ namespace ponio_reference
                 attempt_record{ t_start, dt_try, accepted, info.number_of_stages, counters, static_cast<double>( info.error ) } );
         }
 
-        result.final_state = to_vector( it->state );
+        result.final_state = to_valarray( it->state );
         return result;
     }
 
@@ -253,7 +246,7 @@ namespace ponio_reference
      */
     struct fine_solution
     {
-        std::vector<double> state;
+        std::valarray<double> state;
         double relative_accuracy; /**< relative distance to the same computation with half the step (or 0 if exact) */
         std::string description;
     };
@@ -265,8 +258,8 @@ namespace ponio_reference
     fine_solution
     rk_44_fine_solution( rhs_t&& f, state_t const& u0, double t0, double t_end, std::size_t n_steps )
     {
-        auto const coarse = to_vector( rk_44_solution( f, u0, t0, t_end, n_steps ) );
-        auto const fine   = to_vector( rk_44_solution( f, u0, t0, t_end, 2 * n_steps ) );
+        auto const coarse = to_valarray( rk_44_solution( f, u0, t0, t_end, n_steps ) );
+        auto const fine   = to_valarray( rk_44_solution( f, u0, t0, t_end, 2 * n_steps ) );
         return { fine,
             max_distance( coarse, fine ) / max_norm( fine ),
             "ponio::runge_kutta::rk_44 with " + std::to_string( 2 * n_steps ) + " steps" };
