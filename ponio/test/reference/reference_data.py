@@ -14,24 +14,38 @@ import math
 import pathlib
 
 RUN_FORMAT = "ponio-stabilized-run 1"
-REFERENCE_FORMAT = "ponio-stabilized-reference 2"
+REFERENCE_FORMAT = "ponio-stabilized-reference 3"
 
 # metadata entries written as numbers or booleans in a reference file; the others are strings
 NUMBER_KEYS = ("order", "t0", "t_end", "dt0", "abs_tol", "rel_tol")
 BOOLEAN_KEYS = ("adaptive",)
 
-# columns of the steps table that must be equal in a run and its reference
-MATCHING_COLUMNS = ("accepted", "n_stages", "n_eval_D", "n_eval_R", "n_eval_A", "n_eval_fast", "n_eval_slow", "n_jac_R")
+# columns of steps that hold booleans or integers; the others hold numbers
+BOOLEAN_COLUMNS = ("accepted",)
+INTEGER_COLUMNS = ("n_stages", "n_eval_D", "n_eval_R", "n_eval_A", "n_eval_fast", "n_eval_slow", "n_jac_R")
+
+# columns of steps that must be equal in a run and its reference
+MATCHING_COLUMNS = BOOLEAN_COLUMNS + INTEGER_COLUMNS
 
 DT_TOLERANCE = 1e-10
 STATE_TOLERANCE = 1e-12
 
-# rows of steps, or components of the final state, on a line of a reference file
-PER_LINE = 4
+# values of a column of steps, or components of the final state, on a line of a reference file
+STEPS_PER_LINE = 8
+STATE_PER_LINE = 4
+
+
+def typed_column(column, values):
+    """Values of a column of steps with the type of the column: booleans, integers or numbers."""
+    if column in BOOLEAN_COLUMNS:
+        return [bool(x) for x in values]
+    if column in INTEGER_COLUMNS:
+        return [int(x) for x in values]
+    return values
 
 
 def read_run(path):
-    """Read a run file into a dict with the members metadata (strings), steps and final_state."""
+    """Read a run file into a dict with the members metadata (strings), steps (one list per column) and final_state."""
     metadata, sections, current, expecting_header = {}, {}, None, False
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -55,7 +69,7 @@ def read_run(path):
     columns, rows = sections["steps"]
     return {
         "metadata": metadata,
-        "steps": {"columns": columns, "rows": rows},
+        "steps": {column: typed_column(column, [row[i] for row in rows]) for i, column in enumerate(columns)},
         "final_state": [row[0] for row in sections["final_state"][1]],
     }
 
@@ -88,7 +102,7 @@ def json_number(x):
 
 
 def json_value(value):
-    """JSON literal of a metadata value."""
+    """JSON literal of a metadata value or of a value of steps."""
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (int, float)):
@@ -97,24 +111,24 @@ def json_value(value):
 
 
 def dumps(reference):
-    """JSON text of a reference file, with up to PER_LINE rows of steps or components of the final state on a line."""
+    """JSON text of a reference file, with up to STEPS_PER_LINE values of a column of steps, or STATE_PER_LINE components
+    of the final state, on a line."""
 
-    def items(values, indent):
-        lines = [", ".join(values[i : i + PER_LINE]) for i in range(0, len(values), PER_LINE)]
+    def items(values, per_line, indent):
+        lines = [", ".join(values[i : i + per_line]) for i in range(0, len(values), per_line)]
         return "\n" + ",\n".join(indent + line for line in lines) + "\n" if lines else ""
 
     metadata = ",\n".join(f"        {json.dumps(key)}: {json_value(value)}" for key, value in reference["metadata"].items())
-    columns = ", ".join(json.dumps(column) for column in reference["steps"]["columns"])
-    rows = ["[" + ", ".join(map(json_number, row)) + "]" for row in reference["steps"]["rows"]]
+    steps = ",\n".join(
+        f'        {json.dumps(column)}: [{items([json_value(x) for x in values], STEPS_PER_LINE, " " * 12)}        ]'
+        for column, values in reference["steps"].items()
+    )
     state = [json_number(x) for x in reference["final_state"]]
     return (
         "{\n"
         f'    "metadata": {{\n{metadata}\n    }},\n'
-        '    "steps": {\n'
-        f'        "columns": [{columns}],\n'
-        f'        "rows": [{items(rows, " " * 12)}        ]\n'
-        "    },\n"
-        f'    "final_state": [{items(state, " " * 8)}    ]\n'
+        f'    "steps": {{\n{steps}\n    }},\n'
+        f'    "final_state": [{items(state, STATE_PER_LINE, " " * 8)}    ]\n'
         "}\n"
     )
 
@@ -138,26 +152,27 @@ def compare(reference, run):
     shortened to end on t_end). The final states must agree to STATE_TOLERANCE relative to the maximum norm of the
     reference state.
     """
-    columns, ref_rows = reference["steps"]["columns"], reference["steps"]["rows"]
-    rows = run["steps"]["rows"]
-    if run["steps"]["columns"] != columns:
-        return False, f"columns {run['steps']['columns']} instead of {columns}"
-    if len(rows) != len(ref_rows):
-        return False, f"{len(rows)} attempts instead of {len(ref_rows)}"
+    ref_steps, steps = reference["steps"], run["steps"]
+    if list(steps) != list(ref_steps):
+        return False, f"columns {list(steps)} instead of {list(ref_steps)}"
+    n_attempts = len(ref_steps["dt"])
+    if len(steps["dt"]) != n_attempts:
+        return False, f"{len(steps['dt'])} attempts instead of {n_attempts}"
 
-    matching = [i for i, column in enumerate(columns) if column in MATCHING_COLUMNS]
-    i_dt = columns.index("dt")
+    for column in ref_steps:
+        if column in MATCHING_COLUMNS:
+            for k, (ref_value, value) in enumerate(zip(ref_steps[column], steps[column])):
+                if value != ref_value:
+                    return False, f"attempt {k}: {column} = {value!r} instead of {ref_value!r}"
+
     span = abs(reference["metadata"]["t_end"] - reference["metadata"]["t0"])
     max_gap = 0.0
-    for k, (ref_row, row) in enumerate(zip(ref_rows, rows)):
-        for i in matching:
-            if row[i] != ref_row[i]:
-                return False, f"attempt {k}: {columns[i]} = {row[i]:g} instead of {ref_row[i]:g}"
+    for k, (ref_dt, dt) in enumerate(zip(ref_steps["dt"], steps["dt"])):
         # the last attempt is shortened to t_end - t: its step inherits the absolute rounding error of t
-        scale = span if k + 1 == len(ref_rows) else abs(ref_row[i_dt])
-        gap = abs(row[i_dt] - ref_row[i_dt]) / scale
+        scale = span if k + 1 == n_attempts else abs(ref_dt)
+        gap = abs(dt - ref_dt) / scale
         if gap > DT_TOLERANCE:
-            return False, f"attempt {k}: dt = {row[i_dt]!r} instead of {ref_row[i_dt]!r}"
+            return False, f"attempt {k}: dt = {dt!r} instead of {ref_dt!r}"
         max_gap = max(max_gap, gap)
 
     u_ref, u = reference["final_state"], run["final_state"]
@@ -167,7 +182,7 @@ def compare(reference, run):
     distance = max(abs(x - y) for x, y in zip(u, u_ref)) / norm
 
     ok = distance <= STATE_TOLERANCE
-    return ok, f"attempts {len(ref_rows):5d}  max dt gap {max_gap:8.1e}  final state {distance:8.1e}"
+    return ok, f"attempts {n_attempts:5d}  max dt gap {max_gap:8.1e}  final state {distance:8.1e}"
 
 
 def compare_directories(reference_dir, run_dir):

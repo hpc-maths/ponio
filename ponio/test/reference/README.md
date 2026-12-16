@@ -110,13 +110,13 @@ pixi run reference_test                                      # the tests
 A file is a JSON object with three members:
 
 - `metadata`: an object that describes the run;
-- `steps`: an object with `columns`, the names of the columns, and `rows`, one array of numbers per attempt, in order;
+- `steps`: an object with one member per column, whose value is the array of the values of that column, one per attempt, in order;
 - `final_state`: the array of the components of the final state.
 
 ```json
 {
     "metadata": {
-        "format": "ponio-stabilized-reference 2",
+        "format": "ponio-stabilized-reference 3",
         "case": "heat1d",
         "method": "rock2",
         "t0": 0,
@@ -125,9 +125,17 @@ A file is a JSON object with three members:
         "dt0": 0.0025
     },
     "steps": {
-        "columns": ["t", "dt", "accepted", "n_stages", "n_eval_D", "n_eval_R", "n_eval_A", "n_eval_fast", "n_eval_slow", "err"],
-        "rows": [
-            [0, 0.0025, 1, 8, 8, 0, 0, 0, 0, 0], [0.0025, 0.0025, 1, 8, 8, 0, 0, 0, 0, 0]
+        "t": [
+            0, 0.0025, 0.005, 0.0075, 0.01, 0.0125, 0.015, 0.0175
+        ],
+        "dt": [
+            0.0025, 0.0025, 0.0025, 0.0025, 0.0025, 0.0025, 0.0025, 0.0025
+        ],
+        "accepted": [
+            true, true, true, true, true, true, true, true
+        ],
+        "n_stages": [
+            8, 8, 8, 8, 8, 8, 8, 8
         ]
     },
     "final_state": [
@@ -136,17 +144,17 @@ A file is a JSON object with three members:
 }
 ```
 
-(an excerpt of `data/heat1d_rock2.json`: the file has more metadata, 40 rows and 64 components).
+(an excerpt of `data/heat1d_rock2.json`: the file has more metadata, 40 attempts, the other columns and 64 components).
 
 Every number is written in its shortest form that reads back exactly as a `double` (the `repr` of Python), and without a decimal point when it holds an integer.
-`generate.py` puts up to 4 rows of `steps`, or 4 components of `final_state`, on a line.
+`generate.py` puts up to 8 values of a column of `steps`, or 4 components of `final_state`, on a line.
 `json.load` reads the files.
 
 The metadata of a reference file:
 
 | Entry | Type | Content |
 |---|---|---|
-| `format` | string | `ponio-stabilized-reference 2` |
+| `format` | string | `ponio-stabilized-reference 3` |
 | `case`, `method` | string | identifiers of the case and of the run, which name the file |
 | `source`, `source_commit`, `generator` | string | source of the data, last commit that changed the library in the source tree, generator |
 | `problem`, `state_type`, `factory` | string | the problem, the type of the state, the factory call that builds the method |
@@ -159,15 +167,15 @@ The metadata of a reference file:
 
 The columns of `steps`:
 
-| Column | Meaning |
-|---|---|
-| `t`, `dt` | time at the start of the attempt and step of the attempt |
-| `accepted` | 1 or 0 |
-| `n_stages` | `info().number_of_stages` after the attempt |
-| `n_eval_D`, `n_eval_R`, `n_eval_A` | calls to the full diffusion, reaction and advection operators |
-| `n_eval_fast`, `n_eval_slow` | calls to the fast and slow operators of a multirate split |
-| `err` | `info().error` after the attempt (0 for a fixed step method) |
-| `n_jac_R` | calls to the Jacobian of the reaction (cases with a reaction) |
+| Column | Type | Meaning |
+|---|---|---|
+| `t`, `dt` | number | time at the start of the attempt and step of the attempt |
+| `accepted` | boolean | `true` for an accepted attempt |
+| `n_stages` | integer | `info().number_of_stages` after the attempt |
+| `n_eval_D`, `n_eval_R`, `n_eval_A` | integer | calls to the full diffusion, reaction and advection operators |
+| `n_eval_fast`, `n_eval_slow` | integer | calls to the fast and slow operators of a multirate split |
+| `err` | number | `info().error` after the attempt (0 for a fixed step method) |
+| `n_jac_R` | integer | calls to the Jacobian of the reaction (cases with a reaction) |
 
 The counters count the calls to the user functions, including the spectral radius estimation (power method of `lin`), and excluding values a method keeps from a previous attempt.
 They can differ from `info().number_of_eval`, see [Behaviour of the sources](#behaviour-of-the-sources).
@@ -178,7 +186,7 @@ A generator writes each run in a run file (`run_data.hpp`); `generate.py` turns 
 A run file holds the same data in plain text:
 
 - `# key = value`: one metadata entry, as text (`format = ponio-stabilized-run 1` first, `adaptive = 1` or `0`);
-- `section steps`: the next line holds the comma-separated column names, each following line one row of numbers;
+- `section steps`: the next line holds the comma-separated column names, each following line the numbers of one attempt (`accepted` is 1 or 0); `generate.py` turns them into one array per column;
 - `section final_state`: the next line holds `u`, each following line one component of the final state.
 
 Every number is written with `%.17g`, so it reads back exactly as a `double`.

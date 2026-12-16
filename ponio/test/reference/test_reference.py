@@ -61,23 +61,29 @@ def test_file_is_well_formed(name):
         assert key in metadata
     assert isinstance(metadata["adaptive"], bool)
 
-    columns, rows = reference["steps"]["columns"], reference["steps"]["rows"]
-    assert set(STEP_COLUMNS) <= set(columns)
-    assert rows
-    assert all(len(row) == len(columns) and all(math.isfinite(x) for x in row) for row in rows)
+    step = reference["steps"]
+    assert set(STEP_COLUMNS) <= set(step)
+    n_attempts = len(step["t"])
+    assert n_attempts > 0
+    for column, values in step.items():
+        assert len(values) == n_attempts, f"column {column} of {len(values)} values instead of {n_attempts}"
+        if column in reference_data.BOOLEAN_COLUMNS:
+            assert all(isinstance(x, bool) for x in values)
+        elif column in reference_data.INTEGER_COLUMNS:
+            assert all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in values)
+        else:
+            assert all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in values)
 
     # the accepted attempts add up to t_end, a fixed step run has no rejection, the last attempt is accepted
-    step = {column: [row[i] for row in rows] for i, column in enumerate(columns)}
     t = metadata["t0"]
-    for k in range(len(rows)):
+    for k in range(n_attempts):
         assert close(step["t"][k], t), f"attempt {k} starts at {step['t'][k]} instead of {t}"
-        assert step["accepted"][k] in (0, 1)
-        assert metadata["adaptive"] or step["accepted"][k] == 1
+        assert metadata["adaptive"] or step["accepted"][k]
         assert step["dt"][k] > 0
         assert step["n_stages"][k] >= 1
-        if step["accepted"][k] == 1:
+        if step["accepted"][k]:
             t = step["t"][k] + step["dt"][k]
-    assert step["accepted"][-1] == 1
+    assert step["accepted"][-1]
     assert close(t, metadata["t_end"])
 
     assert reference["final_state"]
@@ -117,12 +123,17 @@ RUN_FILE = """# format = ponio-stabilized-run 1
 # t_end = 0.10000000000000001
 # adaptive = 1
 section steps
-t,dt
-0,0.25
-0.25,0.25
-0.5,0.25
-0.75,0.25
-1,-0
+t,dt,accepted,n_stages
+0,0.125,1,3
+0.125,0.125,1,3
+0.25,0.125,1,3
+0.375,0.25,0,5
+0.375,0.125,1,3
+0.5,0.125,1,3
+0.625,0.125,1,3
+0.75,0.125,1,3
+0.875,0.125,1,3
+1,-0,1,3
 section final_state
 u
 1
@@ -139,11 +150,12 @@ def test_run_file_to_reference(tmp_path):
     (tmp_path / "x_y.csv").write_text(RUN_FILE, encoding="utf-8")
     reference = reference_data.to_reference(reference_data.read_run(tmp_path / "x_y.csv"))
 
-    # the layout: typed metadata, up to 4 rows of steps or 4 components of the final state on a line
+    # the layout: typed metadata, one array per column of steps with up to 8 values on a line, up to 4 components of the
+    # final state on a line
     text = reference_data.dumps(reference)
     assert text == """{
     "metadata": {
-        "format": "ponio-stabilized-reference 2",
+        "format": "ponio-stabilized-reference 3",
         "case": "x",
         "method": "y",
         "text": "quote \\" backslash \\\\ tab \\t, and = signs",
@@ -152,10 +164,21 @@ def test_run_file_to_reference(tmp_path):
         "adaptive": true
     },
     "steps": {
-        "columns": ["t", "dt"],
-        "rows": [
-            [0, 0.25], [0.25, 0.25], [0.5, 0.25], [0.75, 0.25],
-            [1, -0.0]
+        "t": [
+            0, 0.125, 0.25, 0.375, 0.375, 0.5, 0.625, 0.75,
+            0.875, 1
+        ],
+        "dt": [
+            0.125, 0.125, 0.125, 0.25, 0.125, 0.125, 0.125, 0.125,
+            0.125, -0.0
+        ],
+        "accepted": [
+            true, true, true, false, true, true, true, true,
+            true, true
+        ],
+        "n_stages": [
+            3, 3, 3, 5, 3, 3, 3, 3,
+            3, 3
         ]
     },
     "final_state": [
@@ -168,10 +191,12 @@ def test_run_file_to_reference(tmp_path):
     # every number reads back exactly, with the sign of zero
     back = json.loads(text)
     assert back["metadata"] == reference["metadata"]
-    assert back["steps"]["rows"] == reference["steps"]["rows"]
+    assert back["steps"] == reference["steps"]
+    assert all(isinstance(x, bool) for x in back["steps"]["accepted"])
+    assert all(isinstance(x, int) and not isinstance(x, bool) for x in back["steps"]["n_stages"])
     assert back["final_state"] == [1.0, -0.0, 1 / 3, 1e-300, 1.7976931348623157e308, -2.5e-17, 0.1 + 0.2]
     assert math.copysign(1.0, back["final_state"][1]) < 0
-    assert math.copysign(1.0, back["steps"]["rows"][-1][1]) < 0
+    assert math.copysign(1.0, back["steps"]["dt"][-1]) < 0
 
 
 def test_non_finite_numbers_are_rejected():
@@ -184,17 +209,20 @@ def test_non_finite_numbers_are_rejected():
 def test_compare():
     reference = {
         "metadata": {"t0": 0, "t_end": 1},
-        "steps": {"columns": ["t", "dt", "accepted", "n_stages"], "rows": [[0, 0.5, 1, 3], [0.5, 0.5, 1, 3]]},
+        "steps": {"t": [0, 0.5], "dt": [0.5, 0.5], "accepted": [True, True], "n_stages": [3, 3]},
         "final_state": [1.0, -2.0],
     }
 
-    def run(rows, state):
-        return {"metadata": {}, "steps": {"columns": ["t", "dt", "accepted", "n_stages"], "rows": rows}, "final_state": state}
+    def run(dt, n_stages, state, accepted=(True, True)):
+        t = [0.0, 0.5][: len(dt)]
+        steps = {"t": t, "dt": dt, "accepted": list(accepted)[: len(dt)], "n_stages": n_stages}
+        return {"metadata": {}, "steps": steps, "final_state": state}
 
-    assert reference_data.compare(reference, run([[0, 0.5, 1, 3], [0.5, 0.5, 1, 3]], [1.0, -2.0]))[0]
+    assert reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0, -2.0]))[0]
     # a step within 1e-10, a final state within 1e-12 relative to its maximum norm
-    assert reference_data.compare(reference, run([[0, 0.5 + 4e-11, 1, 3], [0.5, 0.5, 1, 3]], [1.0 + 1e-12, -2.0]))[0]
-    assert not reference_data.compare(reference, run([[0, 0.5 + 1e-10, 1, 3], [0.5, 0.5, 1, 3]], [1.0, -2.0]))[0]
-    assert not reference_data.compare(reference, run([[0, 0.5, 1, 3], [0.5, 0.5, 1, 3]], [1.0 + 3e-12, -2.0]))[0]
-    assert not reference_data.compare(reference, run([[0, 0.5, 1, 4], [0.5, 0.5, 1, 3]], [1.0, -2.0]))[0]
-    assert not reference_data.compare(reference, run([[0, 0.5, 1, 3]], [1.0, -2.0]))[0]
+    assert reference_data.compare(reference, run([0.5 + 4e-11, 0.5], [3, 3], [1.0 + 1e-12, -2.0]))[0]
+    assert not reference_data.compare(reference, run([0.5 + 1e-10, 0.5], [3, 3], [1.0, -2.0]))[0]
+    assert not reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0 + 3e-12, -2.0]))[0]
+    assert not reference_data.compare(reference, run([0.5, 0.5], [4, 3], [1.0, -2.0]))[0]
+    assert not reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0, -2.0], accepted=(False, True)))[0]
+    assert not reference_data.compare(reference, run([0.5], [3], [1.0, -2.0]))[0]
