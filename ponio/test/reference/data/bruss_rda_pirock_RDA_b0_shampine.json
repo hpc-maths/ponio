@@ -8,7 +8,7 @@
         "generator": "ponio/test/reference/gen_pr107.cpp",
         "problem": "Brusselator with advection on periodic [0,1), 32 cells, A = 1.3, B = 1, mu = 20, nu = 0.2, c_u = 1, c_v = -0.5, upwind advection, state (u0, v0, u1, v1, ...)",
         "state_type": "Eigen::VectorXd (reaction Jacobian Eigen::SparseMatrix<double>)",
-        "factory": "pirock_RDA<1, false>( beta_0<double>(), eig, external_factorization_shampine() )",
+        "factory": "pirock_RDA<1, false>( beta_0<double>(), eig, shampine )",
         "order": 2,
         "t0": 0,
         "t_end": 0.5,
@@ -20,7 +20,7 @@
         "n_stages": "info().number_of_stages = s + l + 5",
         "err": "info().error, unused by a fixed step method",
         "reaction_solver": "two SDIRK reaction stages solved by nonlinear_solver::pirock_newton (simplified Newton, tolerance 1e-10 on the mean absolute correction, Jacobian refreshed from the 6th correction) with linear_algebra<Eigen::SparseMatrix<double>> (SparseLU)",
-        "shampine_trick": "external_factorization_shampine of gen_pr107.cpp: (I - gamma dt J_R)^(-l) applied with the factorization left by the reaction stages, as shampine_trick<Eigen::VectorXd> does after initialize() (that class is not copyable)"
+        "shampine_trick": "shampine_trick<Eigen::VectorXd>, passed as an lvalue: (I - gamma dt J_R)^(-l) applied with the factorization left by the reaction stages"
     },
     "steps": {
         "t": [

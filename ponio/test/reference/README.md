@@ -229,7 +229,7 @@ On the window $[10^{-3}, 0.5]$ of `heat_single_rate.cpp`, the initial spike is b
 ## Runs
 
 Fixed step runs keep the step `dt`; adaptive runs start from `dt0 = 1e-3` with `abs_tol = rel_tol = tol` unless stated.
-`eig` is a constant spectral radius estimator; `external_factorization_shampine` is explained in [Behaviour of the sources](#behaviour-of-the-sources).
+`eig` is a constant spectral radius estimator; `shampine` is a `shampine_trick<Eigen::VectorXd>` passed as an lvalue, see [Behaviour of the sources](#behaviour-of-the-sources).
 
 | Case | Method | Source | Factory | Step or tolerance | Attempts | `n_stages` |
 |---|---|---|---|---|---|---|
@@ -312,7 +312,7 @@ The check only measures something where `-ffp-contract=fast` emits fused multipl
 
 The generators only call the public API of each source, but some behaviours shape how they do it:
 
-- **Shampine's trick of PR #107 cannot be copied.** `ponio::shampine_trick::shampine_trick<Eigen::VectorXd>` holds an `Eigen::SparseLU`, which is neither copyable nor movable (Eigen 3.4 and 5), so no PIROCK built with it can be returned by a factory or copied by `ponio::make_method`. On the matrix path, PIROCK calls `initialize()` (which selects the factorization left by the reaction stages), `apply<l>` and `finalize()`. `gen_pr107.cpp` passes `external_factorization_shampine` instead, which does what `shampine_trick<Eigen::VectorXd>` does after `initialize()`, through the public `linear_algebra<Eigen::SparseMatrix<double>>::solve_factorized`.
+- **Shampine's trick of PR #107 cannot be copied.** `ponio::shampine_trick::shampine_trick<Eigen::VectorXd>` holds an `Eigen::SparseLU`, which is neither copyable nor movable (Eigen 3.4 and 5). Passed as an lvalue, it makes PIROCK keep a reference to it, and that PIROCK can be copied: `gen_pr107.cpp` keeps one object for the whole process (`shampine()`), which every PIROCK with Shampine's trick refers to.
 - **The sparse solver of PR #107 is global.** `linear_algebra<Eigen::SparseMatrix<double>>` keeps its `SparseLU` and its "pattern analyzed" flag in static storage, so problems with different sparsity patterns cannot share a process: `gen_pr107` runs one case per process.
 - **`info().number_of_eval` can differ from the calls.** The embedded ROCK2 of `main` adds one evaluation that it does not make (`rock.hpp`, `_info.number_of_eval += 1` in the embedded branch); mROCK2 of PR #109 derives its counts from it (40 fast and 4 slow calls reported for 30 and 3). The files count the calls themselves.
 - **The solvers differ between the sources.** PR #109 predates the last-step rule of `main` (PR #112), PR #107 and PR #109 predate the compensated sum of the time steps (PR #122). The driver uses the solver of each source, so the files record what `ponio::make_solver_range` of that source does.

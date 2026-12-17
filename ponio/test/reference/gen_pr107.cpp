@@ -10,10 +10,7 @@
 // This generator therefore runs one case per process.
 //
 // `ponio::shampine_trick::shampine_trick<Eigen::VectorXd>` of PR #107 holds an `Eigen::SparseLU`, which is neither copyable nor
-// movable: no PIROCK built with it can be returned by a factory nor copied by `ponio::make_method`. On the matrix path, PIROCK
-// calls `initialize()` (which selects the factorization left by the reaction stages), `apply<l>` and `finalize()`. The
-// generator passes `external_factorization_shampine` below instead, which does exactly what `shampine_trick<Eigen::VectorXd>`
-// does after `initialize()`, through the public `linear_algebra<Eigen::SparseMatrix<double>>::solve_factorized`.
+// movable: it is passed to PIROCK as an lvalue, so that PIROCK keeps a reference to it (see `shampine()` below).
 
 #include <cstddef>
 #include <string>
@@ -37,51 +34,22 @@ namespace
     using metadata_t = std::vector<std::pair<std::string, std::string>>;
 
     /**
-     * @brief copyable Shampine's trick caller: applies \f$(I - \gamma\Delta t J_R)^{-\ell}\f$ with the factorization left by the
-     * reaction stages, as `shampine_trick<Eigen::VectorXd>::apply` does after `initialize()`
+     * @brief Shampine's trick of PR #107, alive for the whole process; PIROCK built with it keeps a reference to it
      */
-    struct external_factorization_shampine
+    inline ::ponio::shampine_trick::shampine_trick<Eigen::VectorXd>&
+    shampine()
     {
-        void
-        initialize()
-        {
-        }
-
-        template <std::size_t l, typename state_t>
-        void
-        apply( state_t const& rhs, state_t& u_tmp, state_t& result )
-        {
-            using sparse_algebra = ::ponio::linear_algebra::linear_algebra<Eigen::SparseMatrix<double>>;
-            static_assert( l == 1 || l == 2 );
-
-            if constexpr ( l == 1 )
-            {
-                // result = ( I - \gamma \Delta t J_R )^{-1} rhs
-                result = sparse_algebra::solve_factorized( rhs );
-            }
-            else // l == 2
-            {
-                // u_tmp  = ( I - \gamma \Delta t J_R )^{-1} rhs
-                // result = ( I - \gamma \Delta t J_R )^{-1} u_tmp
-                u_tmp  = sparse_algebra::solve_factorized( rhs );
-                result = sparse_algebra::solve_factorized( u_tmp );
-            }
-        }
-
-        void
-        finalize()
-        {
-        }
-    };
+        static ::ponio::shampine_trick::shampine_trick<Eigen::VectorXd> trick;
+        return trick;
+    }
 
     std::string const n_stages_rd_da = "info().number_of_stages = s + l + 3";
     std::string const n_stages_rda   = "info().number_of_stages = s + l + 5";
     std::string const newton         = "two SDIRK reaction stages solved by nonlinear_solver::pirock_newton (simplified Newton, tolerance "
                                        "1e-10 on the mean absolute correction, Jacobian refreshed from the 6th correction) with "
                                        "linear_algebra<Eigen::SparseMatrix<double>> (SparseLU)";
-    std::string const shampine       = "external_factorization_shampine of gen_pr107.cpp: (I - gamma dt J_R)^(-l) applied with the "
-                                       "factorization left by the reaction stages, as shampine_trick<Eigen::VectorXd> does after "
-                                       "initialize() (that class is not copyable)";
+    std::string const shampine_text  = "shampine_trick<Eigen::VectorXd>, passed as an lvalue: (I - gamma dt J_R)^(-l) applied with the "
+                                       "factorization left by the reaction stages";
 
     /**
      * @brief constant spectral radius estimator of a case
@@ -193,7 +161,7 @@ namespace
             };
             if ( with_shampine )
             {
-                m.emplace_back( "shampine_trick", shampine );
+                m.emplace_back( "shampine_trick", shampine_text );
             }
             return m;
         };
@@ -244,7 +212,7 @@ namespace
             } ) );
         r.push_back( make_run<c>( "nagumo_rd",
             "pirock_b0_shampine",
-            "pirock<1, false>( beta_0<double>(), eig, external_factorization_shampine() )",
+            "pirock<1, false>( beta_0<double>(), eig, shampine )",
             false,
             dt,
             0.,
@@ -253,11 +221,11 @@ namespace
             nagumo_problem,
             []( double, double )
             {
-                return pirock::pirock<1, false>( pirock::beta_0<double>(), eig<c>(), external_factorization_shampine() );
+                return pirock::pirock<1, false>( pirock::beta_0<double>(), eig<c>(), shampine() );
             } ) );
         r.push_back( make_run<c>( "nagumo_rd",
             "pirock_a1_shampine",
-            "pirock<2, false>( alpha_fixed<double>( 1. ), eig, external_factorization_shampine() )",
+            "pirock<2, false>( alpha_fixed<double>( 1. ), eig, shampine )",
             false,
             dt,
             0.,
@@ -266,11 +234,11 @@ namespace
             nagumo_problem,
             []( double, double )
             {
-                return pirock::pirock<2, false>( pirock::alpha_fixed<double>( 1. ), eig<c>(), external_factorization_shampine() );
+                return pirock::pirock<2, false>( pirock::alpha_fixed<double>( 1. ), eig<c>(), shampine() );
             } ) );
         r.push_back( make_run<c>( "nagumo_rd",
             "pirock_b0_embedded",
-            "pirock<1, true>( beta_0<double>(), eig, external_factorization_shampine() ).abs_tol( abs_tol ).rel_tol( rel_tol )",
+            "pirock<1, true>( beta_0<double>(), eig, shampine ).abs_tol( abs_tol ).rel_tol( rel_tol )",
             true,
             dt0,
             tol,
@@ -279,13 +247,11 @@ namespace
             nagumo_problem,
             []( double atol, double rtol )
             {
-                return pirock::pirock<1, true>( pirock::beta_0<double>(), eig<c>(), external_factorization_shampine() )
-                    .abs_tol( atol )
-                    .rel_tol( rtol );
+                return pirock::pirock<1, true>( pirock::beta_0<double>(), eig<c>(), shampine() ).abs_tol( atol ).rel_tol( rtol );
             } ) );
         r.push_back( make_run<c>( "nagumo_rd",
             "pirock_a1_embedded",
-            "pirock<2, true>( alpha_fixed<double>( 1. ), eig, external_factorization_shampine() ).abs_tol( abs_tol ).rel_tol( rel_tol )",
+            "pirock<2, true>( alpha_fixed<double>( 1. ), eig, shampine ).abs_tol( abs_tol ).rel_tol( rel_tol )",
             true,
             dt0,
             tol,
@@ -294,9 +260,7 @@ namespace
             nagumo_problem,
             []( double atol, double rtol )
             {
-                return pirock::pirock<2, true>( pirock::alpha_fixed<double>( 1. ), eig<c>(), external_factorization_shampine() )
-                    .abs_tol( atol )
-                    .rel_tol( rtol );
+                return pirock::pirock<2, true>( pirock::alpha_fixed<double>( 1. ), eig<c>(), shampine() ).abs_tol( atol ).rel_tol( rtol );
             } ) );
 
         return r;
@@ -474,7 +438,7 @@ namespace
             };
             if ( with_shampine )
             {
-                m.emplace_back( "shampine_trick", shampine );
+                m.emplace_back( "shampine_trick", shampine_text );
             }
             return m;
         };
@@ -525,7 +489,7 @@ namespace
             } ) );
         r.push_back( make_run<c>( "bruss_rda",
             "pirock_RDA_b0_shampine",
-            "pirock_RDA<1, false>( beta_0<double>(), eig, external_factorization_shampine() )",
+            "pirock_RDA<1, false>( beta_0<double>(), eig, shampine )",
             false,
             dt,
             0.,
@@ -534,11 +498,11 @@ namespace
             bruss_problem,
             []( double, double )
             {
-                return pirock::pirock_RDA<1, false>( pirock::beta_0<double>(), eig<c>(), external_factorization_shampine() );
+                return pirock::pirock_RDA<1, false>( pirock::beta_0<double>(), eig<c>(), shampine() );
             } ) );
         r.push_back( make_run<c>( "bruss_rda",
             "pirock_RDA_a1_shampine",
-            "pirock_RDA<2, false>( alpha_fixed<double>( 1. ), eig, external_factorization_shampine() )",
+            "pirock_RDA<2, false>( alpha_fixed<double>( 1. ), eig, shampine )",
             false,
             dt,
             0.,
@@ -547,11 +511,11 @@ namespace
             bruss_problem,
             []( double, double )
             {
-                return pirock::pirock_RDA<2, false>( pirock::alpha_fixed<double>( 1. ), eig<c>(), external_factorization_shampine() );
+                return pirock::pirock_RDA<2, false>( pirock::alpha_fixed<double>( 1. ), eig<c>(), shampine() );
             } ) );
         r.push_back( make_run<c>( "bruss_rda",
             "pirock_RDA_b0_embedded",
-            "pirock_RDA<1, true>( beta_0<double>(), eig, external_factorization_shampine() ).abs_tol( abs_tol ).rel_tol( rel_tol )",
+            "pirock_RDA<1, true>( beta_0<double>(), eig, shampine ).abs_tol( abs_tol ).rel_tol( rel_tol )",
             true,
             dt0,
             tol,
@@ -560,13 +524,11 @@ namespace
             bruss_problem,
             []( double atol, double rtol )
             {
-                return pirock::pirock_RDA<1, true>( pirock::beta_0<double>(), eig<c>(), external_factorization_shampine() )
-                    .abs_tol( atol )
-                    .rel_tol( rtol );
+                return pirock::pirock_RDA<1, true>( pirock::beta_0<double>(), eig<c>(), shampine() ).abs_tol( atol ).rel_tol( rtol );
             } ) );
         r.push_back( make_run<c>( "bruss_rda",
             "pirock_RDA_a1_embedded",
-            "pirock_RDA<2, true>( alpha_fixed<double>( 1. ), eig, external_factorization_shampine() ).abs_tol( abs_tol ).rel_tol( rel_tol )",
+            "pirock_RDA<2, true>( alpha_fixed<double>( 1. ), eig, shampine ).abs_tol( abs_tol ).rel_tol( rel_tol )",
             true,
             dt0,
             tol,
@@ -575,9 +537,7 @@ namespace
             bruss_problem,
             []( double atol, double rtol )
             {
-                return pirock::pirock_RDA<2, true>( pirock::alpha_fixed<double>( 1. ), eig<c>(), external_factorization_shampine() )
-                    .abs_tol( atol )
-                    .rel_tol( rtol );
+                return pirock::pirock_RDA<2, true>( pirock::alpha_fixed<double>( 1. ), eig<c>(), shampine() ).abs_tol( atol ).rel_tol( rtol );
             } ) );
 
         return r;
