@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
@@ -59,11 +60,19 @@ namespace ponio_reference
     namespace detail
     {
         /**
-         * @brief formats a number with 17 significant digits, which reads back exactly
+         * @brief formats a number with 17 significant digits, which reads back exactly; nan, inf and -inf on every platform
          */
         inline std::string
         format_number( double value )
         {
+            if ( std::isnan( value ) )
+            {
+                return "nan";
+            }
+            if ( std::isinf( value ) )
+            {
+                return value > 0 ? "inf" : "-inf";
+            }
             char buffer[32];
             std::snprintf( buffer, sizeof( buffer ), "%.17g", value );
             return std::string( buffer );
@@ -109,6 +118,13 @@ namespace ponio_reference
         for ( double const x : data.final_state )
         {
             file << detail::format_number( x ) << '\n';
+        }
+
+        // a full disk or a file size limit would leave a truncated file
+        file.close();
+        if ( !file )
+        {
+            throw std::runtime_error( "cannot write run file " + path.string() );
         }
     }
 

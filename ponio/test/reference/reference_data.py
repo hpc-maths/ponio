@@ -29,6 +29,8 @@ MATCHING_COLUMNS = BOOLEAN_COLUMNS + INTEGER_COLUMNS
 
 DT_TOLERANCE = 1e-10
 STATE_TOLERANCE = 1e-12
+# err is a normalized error estimate, of order 1 for an adaptive method and 0 for a fixed step method
+ERR_TOLERANCE = 1e-8
 
 # values of a column of steps, or components of the final state, on a line of a reference file
 STEPS_PER_LINE = 8
@@ -99,7 +101,8 @@ def json_number(x):
     x = float(x)
     if not math.isfinite(x):
         raise ValueError(f"JSON cannot represent {x}")
-    if x.is_integer() and abs(x) < 2**53 and math.copysign(1.0, x) > 0:
+    # -0.0 keeps its sign, so it is not written as the integer 0
+    if x.is_integer() and abs(x) < 2**53 and not (x == 0 and math.copysign(1.0, x) < 0):
         return str(int(x))
     return repr(x)
 
@@ -147,8 +150,9 @@ def compare(reference, run):
 
     The attempts must be as many, with the same acceptance, number of stages and number of calls to each user
     function, and steps equal to DT_TOLERANCE in relative value (relative to t_end - t0 for the last attempt, which is
-    shortened to end on t_end). The final states must agree to STATE_TOLERANCE relative to the maximum norm of the
-    reference state. A run with a value that is not finite never agrees: a comparison with NaN is false.
+    shortened to end on t_end), and errors `err` equal to ERR_TOLERANCE relative to max(1, |err|). The final states must
+    agree to STATE_TOLERANCE relative to the maximum norm of the reference state. A run with a value that is not finite
+    never agrees: a comparison with NaN is false.
     """
     ref_steps, steps = reference["steps"], run["steps"]
     if list(steps) != list(ref_steps):
@@ -176,6 +180,13 @@ def compare(reference, run):
             return False, f"attempt {k}: dt = {dt!r} instead of {ref_dt!r}"
         max_gap = max(max_gap, gap)
 
+    max_err_gap = 0.0
+    for k, (ref_err, err) in enumerate(zip(ref_steps["err"], steps["err"])):
+        err_gap = abs(err - ref_err) / max(1.0, abs(ref_err))
+        if err_gap > ERR_TOLERANCE:
+            return False, f"attempt {k}: err = {err!r} instead of {ref_err!r}"
+        max_err_gap = max(max_err_gap, err_gap)
+
     u_ref, u = reference["final_state"], run["final_state"]
     if len(u) != len(u_ref):
         return False, f"final state of size {len(u)} instead of {len(u_ref)}"
@@ -183,7 +194,7 @@ def compare(reference, run):
     distance = max(abs(x - y) for x, y in zip(u, u_ref)) / norm
 
     ok = distance <= STATE_TOLERANCE
-    return ok, f"attempts {n_attempts:5d}  max dt gap {max_gap:8.1e}  final state {distance:8.1e}"
+    return ok, f"attempts {n_attempts:5d}  max dt gap {max_gap:8.1e}  max err gap {max_err_gap:8.1e}  final state {distance:8.1e}"
 
 
 def compare_directories(reference_dir, run_dir):

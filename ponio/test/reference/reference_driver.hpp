@@ -169,7 +169,14 @@ namespace ponio_reference
         // | dt       | $\Delta t$ held by the solver before the attempt                           |
         // | dt_try   | step given to the method: $\Delta t$, or $t_{end} - t^n$ on the last step  |
 
-        while ( it->time < t_end )
+        // the solver sets the time to t_end after the last step, except the one of PR #109, which keeps t + (t_end - t): that
+        // sum can be a few ulps away from t_end
+        auto const ends_on_t_end = [t_end]( double t ) -> bool
+        {
+            return t_end - t <= 4. * std::numeric_limits<double>::epsilon() * std::abs( t_end );
+        };
+
+        while ( !ends_on_t_end( it->time ) )
         {
             if ( result.attempts.size() >= max_attempts )
             {
@@ -189,10 +196,12 @@ namespace ponio_reference
             auto const& info    = it.info();
             bool const accepted = info.success;
 
-            // the solver shortens the last step to stop on t_end and then sets the time to t_end exactly
-            double const dt_try = ( accepted && it->time == t_end ) ? t_end - t_start : dt;
+            // the solver shortens the last step to stop on t_end
+            double const dt_try = ( accepted && ends_on_t_end( it->time ) ) ? t_end - t_start : dt;
 
-            if ( accepted && std::abs( ( it->time - t_start ) - dt_try ) > 1e-10 * dt_try )
+            // it->time - t_start carries the rounding of the time, a few ulps of t
+            double const step_tolerance = 1e-10 * dt_try + 4. * std::numeric_limits<double>::epsilon() * std::abs( it->time );
+            if ( accepted && std::abs( ( it->time - t_start ) - dt_try ) > step_tolerance )
             {
                 // a method may shorten the step internally (more than 200 ROCK2 stages for instance): the recorded step would
                 // then be wrong, so a reference configuration must avoid it
@@ -429,12 +438,14 @@ namespace ponio_reference
             std::printf( "\n" );
         }
 
-        // the last slope is measured where the error is still well above the accuracy of the fine solution and above the
-        // accumulation of round-off errors (100 epsilon per attempt)
+        // the last slope is measured where the error is well above the accuracy of the fine solution and above the
+        // accumulation of round-off errors (100 epsilon per attempt): 10 times above, so that rounding cannot move the level
+        // that gives the verdict
         auto floor = [&]( std::size_t k ) -> double
         {
-            return std::max( 100. * fine.relative_accuracy,
-                100. * std::numeric_limits<double>::epsilon() * static_cast<double>( std::max<std::size_t>( attempts[k], 1 ) ) );
+            return 10.
+                 * std::max( 100. * fine.relative_accuracy,
+                     100. * std::numeric_limits<double>::epsilon() * static_cast<double>( std::max<std::size_t>( attempts[k], 1 ) ) );
         };
         std::size_t last = levels - 1;
         while ( last > 0 && errors[last] < floor( last ) )
@@ -565,7 +576,15 @@ namespace ponio_reference
                     {
                         if ( r.case_id == c.id )
                         {
-                            all_ok = check_order( c, r, fine ) && all_ok;
+                            try
+                            {
+                                all_ok = check_order( c, r, fine ) && all_ok;
+                            }
+                            catch ( std::exception const& e )
+                            {
+                                std::cerr << "error in " << c.id << "_" << r.method_id << ": " << e.what() << '\n';
+                                all_ok = false;
+                            }
                         }
                     }
                     continue;
@@ -578,10 +597,19 @@ namespace ponio_reference
                     {
                         continue;
                     }
-                    auto const result = r.execute( r.dt0, r.abs_tol, r.rel_tol );
-                    auto const path   = output / ( c.id + "_" + r.method_id + ".csv" );
-                    write_run_data( path, make_run_data( source, source_commit, generator, c, r, result ) );
-                    std::printf( "%s: %zu attempts\n", path.string().c_str(), result.attempts.size() );
+                    // a run that fails is named, and the other runs go on
+                    try
+                    {
+                        auto const result = r.execute( r.dt0, r.abs_tol, r.rel_tol );
+                        auto const path   = output / ( c.id + "_" + r.method_id + ".csv" );
+                        write_run_data( path, make_run_data( source, source_commit, generator, c, r, result ) );
+                        std::printf( "%s: %zu attempts\n", path.string().c_str(), result.attempts.size() );
+                    }
+                    catch ( std::exception const& e )
+                    {
+                        std::cerr << "error in " << c.id << "_" << r.method_id << ": " << e.what() << '\n';
+                        all_ok = false;
+                    }
                 }
             }
 

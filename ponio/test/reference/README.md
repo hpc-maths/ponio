@@ -58,7 +58,11 @@ Rules of the comparison (`reference_data.compare`):
 
 - the number of attempts, the acceptance, `n_stages`, every `n_eval_*` column and `n_jac_R` must be equal;
 - each step must be equal to $10^{-10}$ in relative value, except the last attempt, whose step is compared relative to $t_{end} - t_0$: it is shortened to $t_{end} - t$, so it inherits the absolute rounding error of $t$, which is large relative to a short last step;
+- each `err` must be equal to $10^{-8}$ relative to $\max(1, |err_{ref}|)$ (`err` is a normalized error estimate, 0 for a fixed step method; two builds of the same code differ by $7 \times 10^{-12}$ at most);
 - the final state is compared relative to $\|u_{ref}\|_\infty$ and not to $\max(1, \|u_{ref}\|_\infty)$: the final state of `lin` is about $e^{-50}$, so a criterion with $\max(1, \cdot)$ would accept anything.
+
+The times `t` are not compared: they are the sums of the steps.
+The cases are autonomous, so no recorded value depends on the times at which a method evaluates its operators: a wrong stage time (the bug fixed by PR #111 in ROCK4) matches every file. A rewritten method also needs an order test on a non-autonomous problem.
 
 `n_stages` and `err` are the values of `info()` of the method, whose meaning depends on the source (see the metadata `n_stages` and `err` of each file).
 A new implementation that defines them differently must map them before comparing.
@@ -72,11 +76,13 @@ From the root of the main checkout:
 
 ```bash
 git fetch upstream 'refs/pull/107/head:refs/remotes/pr/107' 'refs/pull/109/head:refs/remotes/pr/109'
+git worktree add --detach worktree/ref-main da85343
 git worktree add --detach worktree/ref-pr107 9ce257c
 git worktree add --detach worktree/ref-pr109 5804b93
 ```
 
-`generate.py` stops if `ponio/include` of these trees was last changed by another commit than 003e478 (PR #107) or 5804b93 (PR #109).
+The data of `main` come from `worktree/ref-main`, not from the checkout, so that regenerating the files after a rewrite of the methods keeps the data of `main` as they are.
+`generate.py` stops if `ponio/include` of a tree was last changed by another commit than da85343 (`main`), 003e478 (PR #107) or 5804b93 (PR #109), or if it has uncommitted changes.
 
 You also need:
 
@@ -200,12 +206,13 @@ Every number is written with `%.17g`, so it reads back exactly as a `double`.
 One increment of the iterator is one attempt:
 
 1. An attempt starts at the time $t$ of the iterator with its step $\Delta t$. The solver shortens the step to $t_{end} - t$ when it reaches $t_{end}$: if $t + \Delta t(1 + 10^{-6}) \geq t_{end}$ (`ponio::detail::step_reaches`) in `main` and PR #107, if $t + \Delta t > t_{end}$ in PR #109.
-2. An accepted attempt moves the time, a rejected one keeps it; the accepted attempt that reaches $t_{end}$ sets the time to $t_{end}$ exactly.
+2. An accepted attempt moves the time, a rejected one keeps it. In `main` and PR #107, the accepted attempt that reaches $t_{end}$ sets the time to $t_{end}$ exactly; in PR #109 the time is the $t + (t_{end} - t)$ of the method, which can be a few ulps away, and the driver takes a time within $4\varepsilon |t_{end}|$ of $t_{end}$ as the end.
 3. The time is the compensated sum of the steps in `main` (PR #122) and the plain sum in PR #107 and PR #109.
 4. An adaptive method proposes the next step; a fixed step method keeps its step.
 
 The iterator does not show the step given to the method, so the driver deduces it: $t_{end} - t$ for the attempt that ends on $t_{end}$, $\Delta t$ otherwise.
-It stops with an error on a rejected attempt that could reach $t_{end}$, whose step it cannot tell, and on an accepted attempt whose step differs from the one given to the method (a method that shortens its step internally, as ROCK2 above 200 stages); no reference run does either.
+It stops with an error on a rejected attempt that could reach $t_{end}$, whose step it cannot tell, and on an accepted attempt whose step differs from the one given to the method by more than $10^{-10}$ in relative value plus 4 ulps of $t$ (a method that shortens its step internally, as ROCK2 above 200 stages); no reference run does either.
+A generator names a run that stops with an error, and goes on with the other runs.
 On the last attempt, the second check needs a solver that keeps the time of a step shortened by the method (PR #123): the solvers of PR #107 and PR #109 set the time to $t_{end}$ anyway, so the driver cannot see it there.
 
 ## Cases
@@ -286,14 +293,14 @@ Two successive runs of `generate.py` give byte-identical files (`cmp` on the 41 
 ### Order
 
 `generate.py --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, `ponio::runge_kutta::rk_44` (classical RK4) with 20 000 to 40 000 steps otherwise, through `ponio::solve` of the source. Its distance to the same computation with half as many steps is $4.8 \times 10^{-15}$ (`bruss_rda`) to $4.7 \times 10^{-13}$ (`nagumo_rd`): the solvers of PR #107 and PR #109 sum the time steps without compensation, so the shortened last step carries the rounding of $t$ (PR #122).
-A fixed step run is consistent when the slope between the last two levels whose error is above round-off ($100\,\varepsilon$ per attempt) exceeds the announced order minus 0.35; an adaptive run when its error decreases by at least a factor 2 per decade of tolerance.
+A fixed step run is consistent when the slope between the last two levels whose error is 10 times above round-off ($100\,\varepsilon$ per attempt) and above the accuracy of the fine solution exceeds the announced order minus 0.35, so that rounding cannot move the level that gives the verdict; an adaptive run when its error decreases by at least a factor 2 per decade of tolerance.
 A run with fewer than two levels above this floor is reported as not checked, and fails the check.
 All 41 runs are consistent:
 
 | Case | Error at the reference step | Last slope |
 |---|---|---|
 | `lin` | $10^{16}$ to $10^{21}$ relative to $e^{-50}$ ($\lambda\Delta t = 5$ is far from the asymptotic regime) | 2.000 (ROCK2, RKC2, RKL2), 4.009 (ROCK4), 0.995 (RKL1) |
-| `heat1d` | $4.5 \times 10^{-5}$ (ROCK2), $4.5 \times 10^{-11}$ (ROCK4), $7.5 \times 10^{-5}$ (RKC2), $1.3 \times 10^{-2}$ and $3.7 \times 10^{-3}$ (RKL1), $3.6 \times 10^{-5}$ and $2.7 \times 10^{-6}$ (RKL2) | 2.001, 3.672, 2.001, 1.001, 1.000, 2.001, 2.000 |
+| `heat1d` | $4.5 \times 10^{-5}$ (ROCK2), $4.5 \times 10^{-11}$ (ROCK4), $7.5 \times 10^{-5}$ (RKC2), $1.3 \times 10^{-2}$ and $3.7 \times 10^{-3}$ (RKL1), $3.6 \times 10^{-5}$ and $2.7 \times 10^{-6}$ (RKL2) | 2.001, 3.804, 2.001, 1.001, 1.000, 2.001, 2.000 |
 | `nagumo_rd` | $2.3$ to $5.1 \times 10^{-3}$ | 1.991 to 2.004 |
 | `advdiff_da` | $1.3$ to $2.2 \times 10^{-4}$ | 2.002 to 2.003 |
 | `bruss_rda` | $6.6 \times 10^{-7}$ to $4.4 \times 10^{-6}$ | 1.987 to 2.008 |

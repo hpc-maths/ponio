@@ -200,6 +200,12 @@ def test_run_file_to_reference(tmp_path):
     assert math.copysign(1.0, back["steps"]["dt"][-1]) < 0
 
 
+def test_integers_are_written_without_decimal_point():
+    assert reference_data.json_number(3.0) == "3"
+    assert reference_data.json_number(-3.0) == "-3"
+    assert reference_data.json_number(-0.0) == "-0.0"
+
+
 def test_non_finite_numbers_are_rejected():
     with pytest.raises(ValueError):
         reference_data.json_number(math.nan)
@@ -210,13 +216,13 @@ def test_non_finite_numbers_are_rejected():
 def test_compare():
     reference = {
         "metadata": {"t0": 0, "t_end": 1},
-        "steps": {"t": [0, 0.5], "dt": [0.5, 0.5], "accepted": [True, True], "n_stages": [3, 3]},
+        "steps": {"t": [0, 0.5], "dt": [0.5, 0.5], "accepted": [True, True], "n_stages": [3, 3], "err": [0.5, 0.25]},
         "final_state": [1.0, -2.0],
     }
 
-    def run(dt, n_stages, state, accepted=(True, True)):
+    def run(dt, n_stages, state, accepted=(True, True), err=(0.5, 0.25)):
         t = [0.0, 0.5][: len(dt)]
-        steps = {"t": t, "dt": dt, "accepted": list(accepted)[: len(dt)], "n_stages": n_stages}
+        steps = {"t": t, "dt": dt, "accepted": list(accepted)[: len(dt)], "n_stages": n_stages, "err": list(err)[: len(dt)]}
         return {"metadata": {}, "steps": steps, "final_state": state}
 
     assert reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0, -2.0]))[0]
@@ -227,6 +233,9 @@ def test_compare():
     assert not reference_data.compare(reference, run([0.5, 0.5], [4, 3], [1.0, -2.0]))[0]
     assert not reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0, -2.0], accepted=(False, True)))[0]
     assert not reference_data.compare(reference, run([0.5], [3], [1.0, -2.0]))[0]
+    # an error estimate within 1e-8 relative to max(1, |err|)
+    assert reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0, -2.0], err=(0.5 + 5e-9, 0.25)))[0]
+    assert not reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0, -2.0], err=(0.5 + 2e-8, 0.25)))[0]
     # a NaN fails every comparison, wherever it is
     assert not reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0, math.nan]))[0]
     assert not reference_data.compare(reference, run([0.5, math.nan], [3, 3], [1.0, -2.0]))[0]

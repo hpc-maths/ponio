@@ -10,7 +10,7 @@ Each source tree needs ponio/runge_kutta/butcher_methods.hpp, which CMake genera
 ponio/code_generator.py of the tree where it is missing (SymPy, NumPy and Jinja2, from the pixi environment).
 
 Environment, with defaults that follow the layout of the worktrees of the refactoring:
-  PONIO_REF_MAIN   tree whose ponio/include provides ROCK2, ROCK4, RKC2, RKL1, RKL2 (default: this checkout)
+  PONIO_REF_MAIN   detached worktree of main, for ROCK2, ROCK4, RKC2, RKL1, RKL2 (default: <main checkout>/worktree/ref-main)
   PONIO_REF_PR107  detached worktree of PR #107 (default: <main checkout>/worktree/ref-pr107)
   PONIO_REF_PR109  detached worktree of PR #109 (default: <main checkout>/worktree/ref-pr109)
   EIGEN_PREFIX     prefix whose include/ directory holds eigen3/ (default: $CONDA_PREFIX, the pixi environment)
@@ -37,8 +37,9 @@ CXX_FLAGS_FP = ["-std=c++20", "-O3", "-ffp-contract=fast", "-DNDEBUG"]
 # PR #107 keeps its sparse LU solver in static storage: one case per process
 PR107_CASES = ("nagumo_rd", "advdiff_da", "bruss_rda")
 
-# last commit that changed ponio/include in the trees of PR #107 and PR #109: the data come from these commits
-EXPECTED_INCLUDE_COMMITS = {"gen_pr107": "003e478", "gen_pr109": "5804b93"}
+# last commit that changed ponio/include in each source tree: the data come from these commits, and a rewrite of the methods
+# cannot replace the data of main with its own output
+EXPECTED_INCLUDE_COMMITS = {"gen_main": "da85343", "gen_pr107": "003e478", "gen_pr109": "5804b93"}
 
 # include directories of the compiler: -isystem on one of them breaks the #include_next of libstdc++
 DEFAULT_INCLUDE_DIRS = (pathlib.Path("/usr/include"), pathlib.Path("/usr/local/include"))
@@ -49,25 +50,27 @@ def git(tree, *args):
     return subprocess.run(["git", "-C", str(tree), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def include_commit(tree, full=False):
-    """Last commit that changed the library in `tree`: identifies the source of the data."""
-    return git(tree, "log", "-1", "--format=%H" if full else "--format=%h", "--", "ponio/include")
+def include_commit(tree):
+    """Last commit that changed the library in `tree`, on 7 characters whatever core.abbrev: identifies the source of the data."""
+    return git(tree, "log", "-1", "--format=%H", "--", "ponio/include")[:7]
 
 
-def check_include_commits(trees):
-    """Messages for the trees of PR #107 and PR #109 whose library is not the one of the data."""
-    return [
-        f"{tree}: ponio/include at {include_commit(tree)} instead of {EXPECTED_INCLUDE_COMMITS[name]} (see README.md)"
-        for name, tree in trees.items()
-        if name in EXPECTED_INCLUDE_COMMITS and not include_commit(tree, full=True).startswith(EXPECTED_INCLUDE_COMMITS[name])
-    ]
+def check_source_trees(trees):
+    """Messages for the source trees whose library is not the one of the data: another commit, or uncommitted changes."""
+    messages = []
+    for name, tree in trees.items():
+        if include_commit(tree) != EXPECTED_INCLUDE_COMMITS[name]:
+            messages.append(f"{tree}: ponio/include at {include_commit(tree)} instead of {EXPECTED_INCLUDE_COMMITS[name]} (see README.md)")
+        if git(tree, "status", "--porcelain", "--", "ponio/include"):
+            messages.append(f"{tree}: uncommitted changes in ponio/include")
+    return messages
 
 
-def source_trees(checkout):
+def source_trees():
     """Source tree of each generator, from the environment or the git layout."""
     main_checkout = pathlib.Path(git(HERE, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
     return {
-        "gen_main": pathlib.Path(os.environ.get("PONIO_REF_MAIN", checkout)),
+        "gen_main": pathlib.Path(os.environ.get("PONIO_REF_MAIN", main_checkout / "worktree" / "ref-main")),
         "gen_pr107": pathlib.Path(os.environ.get("PONIO_REF_PR107", main_checkout / "worktree" / "ref-pr107")),
         "gen_pr109": pathlib.Path(os.environ.get("PONIO_REF_PR109", main_checkout / "worktree" / "ref-pr109")),
     }
@@ -150,13 +153,14 @@ def main():
     arguments = parser.parse_args()
 
     checkout = pathlib.Path(git(HERE, "rev-parse", "--show-toplevel"))
-    trees = source_trees(checkout)
+    trees = source_trees()
     for tree in trees.values():
         if not (tree / "ponio" / "include").is_dir():
             print(f"missing source tree {tree} (see README.md)", file=sys.stderr)
             return 1
-    for message in check_include_commits(trees):
-        print(message, file=sys.stderr)
+    messages = check_source_trees(trees)
+    if messages:
+        print("\n".join(messages), file=sys.stderr)
         return 1
 
     build = pathlib.Path(os.environ.get("PONIO_REF_BUILD", checkout / "build" / "reference"))
