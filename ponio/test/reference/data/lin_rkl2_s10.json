@@ -4,7 +4,7 @@
         "case": "lin",
         "method": "rkl2_s10",
         "source": "main",
-        "source_commit": "7db4127",
+        "source_commit": "da85343",
         "generator": "ponio/test/reference/gen_main.cpp",
         "problem": "du/dt = -lambda u with lambda = 50, u(0) = 1",
         "state_type": "double",

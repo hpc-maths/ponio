@@ -4,7 +4,7 @@
         "case": "heat1d",
         "method": "rock2",
         "source": "main",
-        "source_commit": "7db4127",
+        "source_commit": "da85343",
         "generator": "ponio/test/reference/gen_main.cpp",
         "problem": "heat equation on (0,1), 64 interior nodes, centered finite differences, homogeneous Dirichlet, u0 = sin(pi x)",
         "state_type": "std::valarray<double>",
