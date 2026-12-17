@@ -14,7 +14,6 @@
         "t_end": 1,
         "adaptive": false,
         "dt0": 0.1,
-        "spectral_radius": "power method of rock.hpp (ponio::runge_kutta::rock::detail::power_method)",
         "n_stages": "info().number_of_stages",
         "err": "info().error, unused by a fixed step method"
     },

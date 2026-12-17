@@ -49,13 +49,16 @@ def read_run(path):
     metadata, sections, current, expecting_header = {}, {}, None, False
     with open(path, encoding="utf-8") as f:
         for line in f:
+            line = line.rstrip("\n")
+            if line.startswith("# "):
+                # a value keeps its spaces, and can be empty
+                key, _, value = line[2:].partition(" = ")
+                metadata[key] = value
+                continue
             line = line.strip()
             if not line:
                 continue
-            if line.startswith("#"):
-                key, value = line[1:].strip().split(" = ", 1)
-                metadata[key] = value
-            elif line.startswith("section "):
+            if line.startswith("section "):
                 current = line[len("section ") :]
                 sections[current] = [None, []]
                 expecting_header = True
@@ -133,11 +136,6 @@ def dumps(reference):
     )
 
 
-def write_reference(path, reference):
-    """Write a reference file."""
-    pathlib.Path(path).write_text(dumps(reference), encoding="utf-8")
-
-
 def read_reference(path):
     """Read a reference file into a dict with the members metadata, steps and final_state."""
     with open(path, encoding="utf-8") as f:
@@ -150,11 +148,14 @@ def compare(reference, run):
     The attempts must be as many, with the same acceptance, number of stages and number of calls to each user
     function, and steps equal to DT_TOLERANCE in relative value (relative to t_end - t0 for the last attempt, which is
     shortened to end on t_end). The final states must agree to STATE_TOLERANCE relative to the maximum norm of the
-    reference state.
+    reference state. A run with a value that is not finite never agrees: a comparison with NaN is false.
     """
     ref_steps, steps = reference["steps"], run["steps"]
     if list(steps) != list(ref_steps):
         return False, f"columns {list(steps)} instead of {list(ref_steps)}"
+    for name, values in [*steps.items(), ("final_state", run["final_state"])]:
+        if not all(math.isfinite(x) for x in values):
+            return False, f"{name} has a value that is not finite"
     n_attempts = len(ref_steps["dt"])
     if len(steps["dt"]) != n_attempts:
         return False, f"{len(steps['dt'])} attempts instead of {n_attempts}"

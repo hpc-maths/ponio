@@ -79,7 +79,8 @@ def test_file_is_well_formed(name):
     for k in range(n_attempts):
         assert close(step["t"][k], t), f"attempt {k} starts at {step['t'][k]} instead of {t}"
         assert metadata["adaptive"] or step["accepted"][k]
-        assert step["dt"][k] > 0
+        # a step of a few 1e-16 is an artifact of a plain sum of the steps (PR #109): no implementation should have to match it
+        assert step["dt"][k] > 1e-12 * (metadata["t_end"] - metadata["t0"])
         assert step["n_stages"][k] >= 1
         if step["accepted"][k]:
             t = step["t"][k] + step["dt"][k]
@@ -226,3 +227,15 @@ def test_compare():
     assert not reference_data.compare(reference, run([0.5, 0.5], [4, 3], [1.0, -2.0]))[0]
     assert not reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0, -2.0], accepted=(False, True)))[0]
     assert not reference_data.compare(reference, run([0.5], [3], [1.0, -2.0]))[0]
+    # a NaN fails every comparison, wherever it is
+    assert not reference_data.compare(reference, run([0.5, 0.5], [3, 3], [1.0, math.nan]))[0]
+    assert not reference_data.compare(reference, run([0.5, math.nan], [3, 3], [1.0, -2.0]))[0]
+
+
+def test_run_file_with_empty_value(tmp_path):
+    # a value keeps its spaces, and can be empty (`gen_main --source-commit ''`)
+    (tmp_path / "x_y.csv").write_text(RUN_FILE.replace("# case = x\n", "# case = x\n# source_commit = \n# padded =  a  \n"),
+                                      encoding="utf-8")
+    metadata = reference_data.read_run(tmp_path / "x_y.csv")["metadata"]
+    assert metadata["source_commit"] == ""
+    assert metadata["padded"] == " a  "

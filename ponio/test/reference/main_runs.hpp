@@ -21,7 +21,7 @@
 /**
  * @brief Runs of the methods of `main` (ROCK2, ROCK4, RKC2, RKL1, RKL2) on the cases `lin` and `heat1d`.
  *
- * `gen_main.cpp` writes them; the test `reference::main` of `ponio_tests` runs them again and compares to the files.
+ * `gen_main.cpp` writes them; `test_main` of `test_reference.py` runs them again and compares them with the files.
  */
 namespace ponio_reference::main_runs
 {
@@ -33,6 +33,22 @@ namespace ponio_reference::main_runs
         inline std::string const n_stages   = "info().number_of_stages";
         inline std::string const power      = "power method of rock.hpp (ponio::runge_kutta::rock::detail::power_method)";
         inline std::string const eig_lambda = "eig = []( auto&&, double, auto&, double, auto& ) { return spectral_radius; }";
+
+        /**
+         * @brief metadata of a run; RKC2, RKL1 and RKL2 have a fixed number of stages and take no spectral radius
+         */
+        inline std::vector<std::pair<std::string, std::string>>
+        run_metadata( std::string const& method_id, std::string const& spectral_radius, std::string const& err )
+        {
+            std::vector<std::pair<std::string, std::string>> metadata;
+            if ( method_id.starts_with( "rock" ) )
+            {
+                metadata.emplace_back( "spectral_radius", spectral_radius );
+            }
+            metadata.emplace_back( "n_stages", n_stages );
+            metadata.emplace_back( "err", err );
+            return metadata;
+        }
 
         /**
          * @brief builds a run of a method on the scalar problem `lin`
@@ -47,11 +63,7 @@ namespace ponio_reference::main_runs
 
             std::string const err = adaptive ? ( order == 4 ? err_rock4 : err_rock2 ) : err_fixed;
 
-            std::vector<std::pair<std::string, std::string>> metadata = {
-                {"spectral_radius", power   },
-                { "n_stages",       n_stages},
-                { "err",            err     }
-            };
+            auto metadata = run_metadata( method_id, power, err );
 
             return { "lin",
                 std::move( method_id ),
@@ -99,11 +111,7 @@ namespace ponio_reference::main_runs
                                        + ::ponio_reference::detail::format_number( c::spectral_radius() );
             std::string const err = adaptive ? ( order == 4 ? err_rock4 : err_rock2 ) : err_fixed;
 
-            std::vector<std::pair<std::string, std::string>> metadata = {
-                {"spectral_radius", eig_text},
-                { "n_stages",       n_stages},
-                { "err",            err     }
-            };
+            auto metadata = run_metadata( method_id, eig_text, err );
 
             return { "heat1d",
                 std::move( method_id ),

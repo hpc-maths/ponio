@@ -37,15 +37,30 @@ CXX_FLAGS_FP = ["-std=c++20", "-O3", "-ffp-contract=fast", "-DNDEBUG"]
 # PR #107 keeps its sparse LU solver in static storage: one case per process
 PR107_CASES = ("nagumo_rd", "advdiff_da", "bruss_rda")
 
+# last commit that changed ponio/include in the trees of PR #107 and PR #109: the data come from these commits
+EXPECTED_INCLUDE_COMMITS = {"gen_pr107": "003e478", "gen_pr109": "5804b93"}
+
+# include directories of the compiler: -isystem on one of them breaks the #include_next of libstdc++
+DEFAULT_INCLUDE_DIRS = (pathlib.Path("/usr/include"), pathlib.Path("/usr/local/include"))
+
 
 def git(tree, *args):
     """Output of a git command run in `tree`."""
     return subprocess.run(["git", "-C", str(tree), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def include_commit(tree):
+def include_commit(tree, full=False):
     """Last commit that changed the library in `tree`: identifies the source of the data."""
-    return git(tree, "log", "-1", "--format=%h", "--", "ponio/include")
+    return git(tree, "log", "-1", "--format=%H" if full else "--format=%h", "--", "ponio/include")
+
+
+def check_include_commits(trees):
+    """Messages for the trees of PR #107 and PR #109 whose library is not the one of the data."""
+    return [
+        f"{tree}: ponio/include at {include_commit(tree)} instead of {EXPECTED_INCLUDE_COMMITS[name]} (see README.md)"
+        for name, tree in trees.items()
+        if name in EXPECTED_INCLUDE_COMMITS and not include_commit(tree, full=True).startswith(EXPECTED_INCLUDE_COMMITS[name])
+    ]
 
 
 def source_trees(checkout):
@@ -75,14 +90,14 @@ def generate_butcher_methods(tree):
 def compile_generators(trees, build, flags):
     """Build the three generators in `build`."""
     cxx = os.environ.get("CXX", "c++")
-    eigen_prefix = pathlib.Path(os.environ.get("EIGEN_PREFIX", os.environ.get("CONDA_PREFIX", "/usr")))
+    eigen_include = pathlib.Path(os.environ.get("EIGEN_PREFIX", os.environ.get("CONDA_PREFIX", "/usr"))) / "include"
+    eigen_flags = [] if eigen_include.resolve() in DEFAULT_INCLUDE_DIRS else ["-isystem", str(eigen_include)]
     build.mkdir(parents=True, exist_ok=True)
     for name, tree in trees.items():
         generate_butcher_methods(tree)
         print(f"building {name} against {tree} ({git(tree, 'rev-parse', '--short', 'HEAD')})", flush=True)
         subprocess.run(
-            [cxx, *flags, f"-I{tree / 'ponio' / 'include'}", "-isystem", str(eigen_prefix / "include"),
-             str(HERE / f"{name}.cpp"), "-o", str(build / name)],
+            [cxx, *flags, f"-I{tree / 'ponio' / 'include'}", *eigen_flags, str(HERE / f"{name}.cpp"), "-o", str(build / name)],
             check=True,
         )
 
@@ -140,6 +155,9 @@ def main():
         if not (tree / "ponio" / "include").is_dir():
             print(f"missing source tree {tree} (see README.md)", file=sys.stderr)
             return 1
+    for message in check_include_commits(trees):
+        print(message, file=sys.stderr)
+        return 1
 
     build = pathlib.Path(os.environ.get("PONIO_REF_BUILD", checkout / "build" / "reference"))
 
@@ -154,15 +172,21 @@ def main():
             return check_order(trees, build)
 
         runs = write_runs(trees, build)
+        # every reference file is built before the data directory is touched, so that an error leaves it as it was
+        texts = {run.stem: reference_data.dumps(reference_data.to_reference(reference_data.read_run(run)))
+                 for run in sorted(runs.glob("*.csv"))}
         output = arguments.output.resolve()
         output.mkdir(parents=True, exist_ok=True)
         for path in output.glob("*.json"):
             path.unlink()
-        for run in sorted(runs.glob("*.csv")):
-            reference_data.write_reference(output / f"{run.stem}.json", reference_data.to_reference(reference_data.read_run(run)))
+        for name, text in texts.items():
+            (output / f"{name}.json").write_text(text, encoding="utf-8")
         return 0
     except subprocess.CalledProcessError as error:
         print(f"command failed with status {error.returncode}: {' '.join(map(str, error.cmd))}", file=sys.stderr)
+        return 1
+    except ValueError as error:
+        print(f"invalid run file: {error}", file=sys.stderr)
         return 1
 
 

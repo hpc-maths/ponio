@@ -14,7 +14,6 @@
         "t_end": 0.1,
         "adaptive": false,
         "dt0": 0.0014285714285714286,
-        "spectral_radius": "eig = []( auto&&, double, auto&, double, auto& ) { return spectral_radius; } with spectral_radius = 4/dx^2 = 16900",
         "n_stages": "info().number_of_stages",
         "err": "info().error, unused by a fixed step method"
     },

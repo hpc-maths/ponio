@@ -72,9 +72,11 @@ From the root of the main checkout:
 
 ```bash
 git fetch upstream 'refs/pull/107/head:refs/remotes/pr/107' 'refs/pull/109/head:refs/remotes/pr/109'
-git worktree add --detach worktree/ref-pr107 pr/107   # 9ce257c
-git worktree add --detach worktree/ref-pr109 pr/109   # 5804b93
+git worktree add --detach worktree/ref-pr107 9ce257c
+git worktree add --detach worktree/ref-pr109 5804b93
 ```
+
+`generate.py` stops if `ponio/include` of these trees was last changed by another commit than 003e478 (PR #107) or 5804b93 (PR #109).
 
 You also need:
 
@@ -139,7 +141,7 @@ A file is a JSON object with three members:
         ]
     },
     "final_state": [
-        0.018011047324274828, 0.03598002901296371, 0.053864977676759886, 0.07162412218933663
+        0.018011047324275217, 0.03598002901296346, 0.05386497767676042, 0.07162412218933525
     ]
 }
 ```
@@ -162,7 +164,8 @@ The metadata of a reference file:
 | `t0`, `t_end`, `dt0` | number | time interval and first step |
 | `adaptive` | boolean | `true` for an adaptive run |
 | `abs_tol`, `rel_tol` | number | tolerances, for an adaptive run only |
-| `spectral_radius`, `n_stages`, `err` | string | how the spectral radius is computed, meaning of `n_stages` and `err` for this source |
+| `spectral_radius` | string | how the spectral radius is computed, for the methods that take one (not RKC2, RKL1 and RKL2, whose number of stages is fixed) |
+| `n_stages`, `err` | string | meaning of `n_stages` and `err` for this source |
 | `l`, `alpha_beta`, `reaction_solver`, `shampine_trick`, `dimensioning`... | string | parameters specific to the method |
 
 The columns of `steps`:
@@ -197,12 +200,13 @@ Every number is written with `%.17g`, so it reads back exactly as a `double`.
 One increment of the iterator is one attempt:
 
 1. An attempt starts at the time $t$ of the iterator with its step $\Delta t$. The solver shortens the step to $t_{end} - t$ when it reaches $t_{end}$: if $t + \Delta t(1 + 10^{-6}) \geq t_{end}$ (`ponio::detail::step_reaches`) in `main` and PR #107, if $t + \Delta t > t_{end}$ in PR #109.
-2. An accepted attempt moves the time, a rejected one keeps it; the last accepted attempt sets the time to $t_{end}$ exactly.
+2. An accepted attempt moves the time, a rejected one keeps it; the accepted attempt that reaches $t_{end}$ sets the time to $t_{end}$ exactly.
 3. The time is the compensated sum of the steps in `main` (PR #122) and the plain sum in PR #107 and PR #109.
 4. An adaptive method proposes the next step; a fixed step method keeps its step.
 
 The iterator does not show the step given to the method, so the driver deduces it: $t_{end} - t$ for the attempt that ends on $t_{end}$, $\Delta t$ otherwise.
-It stops with an error on a rejected attempt that could reach $t_{end}$, whose step it cannot tell, and on an accepted attempt whose step differs from the one given to the method (a method that shortens its step internally); no reference run does either.
+It stops with an error on a rejected attempt that could reach $t_{end}$, whose step it cannot tell, and on an accepted attempt whose step differs from the one given to the method (a method that shortens its step internally, as ROCK2 above 200 stages); no reference run does either.
+On the last attempt, the second check needs a solver that keeps the time of a step shortened by the method (PR #123): the solvers of PR #107 and PR #109 set the time to $t_{end}$ anyway, so the driver cannot see it there.
 
 ## Cases
 
@@ -234,8 +238,8 @@ Fixed step runs keep the step `dt`; adaptive runs start from `dt0 = 1e-3` with `
 | `lin` | `rkc2_s10` | main | `explicit_rkc2<10>()` | dt 0.1 | 10 | 10 |
 | `lin` | `rkl1_s10`, `rkl1_s5` | main | `explicit_rkl1<10>()`, `explicit_rkl1<5>()` | dt 0.1 | 10 | 10, 5 |
 | `lin` | `rkl2_s10`, `rkl2_s5` | main | `explicit_rkl2<10>()`, `explicit_rkl2<5>()` | dt 0.1 | 10 | 10, 5 |
-| `lin` | `rock2_embedded` | main | `rock2<true>()` | rel_tol 1e-3, abs_tol 1e-30 | 848 (3 rejected) | 3 |
-| `lin` | `rock4_embedded` | main | `rock4<true>()` | rel_tol 1e-3, abs_tol 1e-30 | 80 | 5 |
+| `lin` | `rock2_embedded` | main | `rock2<true>()` | dt0 0.01, rel_tol 1e-3, abs_tol 1e-30 | 848 (3 rejected) | 3 |
+| `lin` | `rock4_embedded` | main | `rock4<true>()` | dt0 0.01, rel_tol 1e-3, abs_tol 1e-30 | 80 | 5 |
 | `heat1d` | `rock2` | main | `rock2( eig )` | dt 0.0025 | 40 | 8 |
 | `heat1d` | `rock4` | main | `rock4( eig )` | dt 0.00125 | 80 | 9 |
 | `heat1d` | `rkc2_s10` | main | `explicit_rkc2<10>()` | dt 0.1/30 | 30 | 10 |
@@ -283,6 +287,7 @@ Two successive runs of `generate.py` give byte-identical files (`cmp` on the 41 
 
 `generate.py --check-order` runs every case again with steps halved from `dt` (fixed step) or tolerances divided by 10 (adaptive), and measures the relative error at $t_{end}$ against a fine solution: the exact solution for `lin` and `heat1d`, `ponio::runge_kutta::rk_44` (classical RK4) with 20 000 to 40 000 steps otherwise, through `ponio::solve` of the source. Its distance to the same computation with half as many steps is $4.8 \times 10^{-15}$ (`bruss_rda`) to $4.7 \times 10^{-13}$ (`nagumo_rd`): the solvers of PR #107 and PR #109 sum the time steps without compensation, so the shortened last step carries the rounding of $t$ (PR #122).
 A fixed step run is consistent when the slope between the last two levels whose error is above round-off ($100\,\varepsilon$ per attempt) exceeds the announced order minus 0.35; an adaptive run when its error decreases by at least a factor 2 per decade of tolerance.
+A run with fewer than two levels above this floor is reported as not checked, and fails the check.
 All 41 runs are consistent:
 
 | Case | Error at the reference step | Last slope |
@@ -301,6 +306,7 @@ The error decreases by a factor 3 (mRKC) to 10 per decade of tolerance.
 `generate.py --check-fp` builds the C++ generators again with `-O3 -ffp-contract=fast` (fused multiply-add on aarch64, other rounding) and compares their output with the files under the comparison rules above.
 Every run passes: the largest step gap is $4.6 \times 10^{-12}$ (`heat_multirate_mrkc_embedded`) and the largest final-state gap $3.2 \times 10^{-13}$ (`heat1d_rock4`).
 A new implementation that only reorders operations should therefore stay within the criteria; if it does not, run `--check-fp` first to tell a real difference from rounding.
+The check only measures something where `-ffp-contract=fast` emits fused multiply-adds: on x86-64 without `-march`, the two builds can give the same bits and every gap is 0.
 
 ## Behaviour of the sources
 

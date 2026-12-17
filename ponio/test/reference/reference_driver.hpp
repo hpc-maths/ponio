@@ -110,12 +110,18 @@ namespace ponio_reference
     }
 
     /**
-     * @brief maximum norm of a state
+     * @brief maximum norm of a state, NaN if a component is NaN
      */
     inline double
     max_norm( std::valarray<double> const& u )
     {
-        return u.size() == 0 ? 0. : std::abs( u ).max();
+        if ( u.size() == 0 )
+        {
+            return 0.;
+        }
+        // std::abs( u ).max() can skip a NaN component; the sum is NaN as soon as one component is
+        double const sum = u.sum();
+        return std::isnan( sum ) ? sum : std::abs( u ).max();
     }
 
     /**
@@ -436,6 +442,13 @@ namespace ponio_reference
             --last;
         }
 
+        // a verdict needs two levels above the floor
+        if ( last == 0 )
+        {
+            std::printf( "    verdict: NOT CHECKED (one level only above the accuracy of the fine solution and round-off)\n" );
+            return false;
+        }
+
         if ( r.adaptive )
         {
             // tolerance proportionality: the error decreases with the tolerance, by at least a factor 2 per decade
@@ -447,11 +460,6 @@ namespace ponio_reference
         }
         else // ! r.adaptive
         {
-            if ( last == 0 )
-            {
-                std::printf( "    verdict: error below the accuracy of the fine solution\n" );
-                return true;
-            }
             double const slope = std::log( errors[last - 1] / errors[last] ) / std::log( parameters[last - 1] / parameters[last] );
             ok                 = slope > static_cast<double>( r.order ) - 0.35;
             std::printf( "    verdict: %s (last slope %.3f, announced order %zu)\n", ok ? "OK" : "NOT CONSISTENT", slope, r.order );
