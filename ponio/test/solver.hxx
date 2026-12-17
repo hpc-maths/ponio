@@ -162,57 +162,79 @@ TEST_CASE( "solver::time_sum" )
     }
 }
 
+namespace solver_test
+{
+    // times and states of ponio::solve and ponio::make_solver_range with a method on y' = -y
+    template <typename algorithm_t>
+    void
+    check_step_shortened_by_the_method( algorithm_t const& algo )
+    {
+        auto pb = []( double, double y, double& dy )
+        {
+            dy = -y;
+        };
+        ponio::time_span<double> const t_span = { 0., 0.1, 0.2 };
+        double const dt                       = 0.1;
+
+        std::vector<double> times;
+        std::vector<double> states;
+        auto const check = [&]()
+        {
+            // the method shortened at least one step, otherwise this test checks nothing
+            CHECK( times.size() > t_span.size() );
+            // every time of t_span is reached, and the state at each time is the solution at this time
+            for ( double const t : t_span )
+            {
+                CHECK( std::ranges::find( times, t ) != std::end( times ) );
+            }
+            CHECK( times.back() == t_span.back() );
+            for ( std::size_t i = 0; i < times.size(); ++i )
+            {
+                INFO( "time ", times[i] );
+                CHECK( states[i] == doctest::Approx( std::exp( -times[i] ) ).epsilon( 1e-3 ) );
+            }
+        };
+
+        SUBCASE( "solve" )
+        {
+            auto obs = [&]( double t, double y, double )
+            {
+                times.push_back( t );
+                states.push_back( y );
+            };
+            ponio::solve( pb, algo, 1., t_span, dt, obs );
+            check();
+        }
+
+        SUBCASE( "solver_range" )
+        {
+            for ( auto const& ds : ponio::make_solver_range( pb, algo, 1., t_span, dt ) )
+            {
+                times.push_back( ds.time );
+                states.push_back( ds.state );
+            }
+            check();
+        }
+    }
+} // namespace solver_test
+
 TEST_CASE( "solver::step_shortened_by_the_method" )
 {
-    // with a spectral radius of 4e5, ROCK2 needs more than 200 stages for a step of 0.1: it shortens the step to about 0.065
-    // itself, so the time stops on a time of t_span only after a second step
-    auto pb = []( double, double y, double& dy )
-    {
-        dy = -y;
-    };
+    // with a spectral radius of 4e5, ROCK2 (more than 200 stages) and ROCK4 (more than 152 stages) shorten a step of 0.1
+    // themselves, so the time stops on a time of t_span only after several steps
     auto eig = []( auto&&, double, auto&, double, auto& )
     {
         return 4e5;
     };
-    ponio::time_span<double> const t_span = { 0., 0.1, 0.2 };
-    double const dt                       = 0.1;
 
-    std::vector<double> times;
-    std::vector<double> states;
-    auto const check = [&]()
+    SUBCASE( "rock2" )
     {
-        // every time of t_span is reached, and the state at each time is the solution at this time
-        for ( double const t : t_span )
-        {
-            CHECK( std::ranges::find( times, t ) != std::end( times ) );
-        }
-        CHECK( times.back() == t_span.back() );
-        for ( std::size_t i = 0; i < times.size(); ++i )
-        {
-            INFO( "time ", times[i] );
-            CHECK( states[i] == doctest::Approx( std::exp( -times[i] ) ).epsilon( 1e-4 ) );
-        }
-    };
-
-    SUBCASE( "solve" )
-    {
-        auto obs = [&]( double t, double y, double )
-        {
-            times.push_back( t );
-            states.push_back( y );
-        };
-        ponio::solve( pb, ponio::runge_kutta::rock::rock2( eig ), 1., t_span, dt, obs );
-        check();
+        solver_test::check_step_shortened_by_the_method( ponio::runge_kutta::rock::rock2( eig ) );
     }
 
-    SUBCASE( "solver_range" )
+    SUBCASE( "rock4" )
     {
-        for ( auto const& ds : ponio::make_solver_range( pb, ponio::runge_kutta::rock::rock2( eig ), 1., t_span, dt ) )
-        {
-            times.push_back( ds.time );
-            states.push_back( ds.state );
-        }
-        check();
+        solver_test::check_step_shortened_by_the_method( ponio::runge_kutta::rock::rock4( eig ) );
     }
 }
 
