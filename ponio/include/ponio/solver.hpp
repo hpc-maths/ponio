@@ -253,8 +253,10 @@ namespace ponio
                 sol.time_step = *it_next_time - tn;
                 increment();
 
-                // a rejected step of an adaptive method does not move the time and keeps the time step it chose
-                if ( sol.time != tn )
+                // the time stops on the time of t_span only if the step the method took reaches it: a rejected step of an
+                // adaptive method does not move the time and keeps the time step it chose, a step shortened by the method
+                // itself (ROCK2 above 200 stages for instance) keeps the time the method gives
+                if ( detail::step_reaches( tn, sol.time - tn, *it_next_time ) )
                 {
                     sol.time      = *it_next_time;
                     sol.time_step = dt;
@@ -720,9 +722,11 @@ namespace ponio
             std::swap( un, un1 );
             current_time = time_sum.advance( tn, dt_step, current_time );
 
-            // a rejected step of an adaptive method does not move the time and keeps the time step it chose,
-            // an accepted step that stopped on a time of t_span gives back the time step used before shortening
-            if ( stops_on_next_time && current_time != tn )
+            // the time stops on the time of t_span only if the step the method took reaches it, and then gives back the time
+            // step used before shortening: a rejected step of an adaptive method does not move the time and keeps the time
+            // step it chose, a step shortened by the method itself (ROCK2 above 200 stages for instance) keeps the time the
+            // method gives
+            if ( stops_on_next_time && detail::step_reaches( tn, current_time - tn, *it_next_time ) )
             {
                 current_time = *it_next_time;
                 current_dt   = dt_before;
