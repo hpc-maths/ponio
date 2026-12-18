@@ -55,13 +55,18 @@ namespace ponio::runge_kutta::stabilized
     };
 
     /**
-     * @brief Chebyshev sweep: computes the stages \f$u^{(1)}, \dots, u^{(n)}\f$ of a stabilized polynomial family
+     * @brief Chebyshev sweep from a given \f$F(u^{(0)})\f$: computes the stages \f$u^{(1)}, \dots, u^{(n)}\f$ of a stabilized polynomial
+     * family
      *
      * The time of each stage is \f$t^n + c_j h\f$, with the abscissa \f$c_j\f$ given by the family: no time is propagated by the
      * recurrence. A family without \f$u^{(0)}\f$ term (ROCK2, ROCK4, RKC1, RKL1, \f$\mu_j+\nu_j = 1\f$) skips the terms in
      * \f$u^{(0)}\f$ and \f$F(u^{(0)})\f$. Each stage is one fused expression of three states: the increment form
      * \f$u^{(j)} = u^{(j-1)} + \kappa_j(u^{(j-1)} - u^{(j-2)}) + \tilde{\mu}_j hF(u^{(j-1)})\f$ of PR #107 takes two passes over
      * memory per stage and is about 25 % slower on large states (`bench_stabilized`).
+     *
+     * \f$F(u^{(0)})\f$ is given by the caller, which may keep it from a previous attempt of the same step (PIROCK after a rejection,
+     * PR #107). It must not be stored in the slots 0 to 3 of the work array (0 to 4 for a family with \f$u^{(0)}\f$ term), nor in a
+     * slot of a kept stage.
      *
      * @tparam poly_t    family of polynomials
      * @tparam problem_t type of operator \f$F\f$
@@ -76,18 +81,20 @@ namespace ponio::runge_kutta::stabilized
      * @param tn       current time \f$t^n\f$
      * @param h        step of the recurrence (\f$\Delta t\f$, or \f$\alpha\Delta t\f$ in PIROCK)
      * @param u0       current state \f$u^{(0)} = u^n\f$
+     * @param f_u0     \f$F(t^n, u^{(0)})\f$
      * @param U        work array
-     * @return sweep_result reference to \f$u^{(n)}\f$, its time, the times of the kept stages, number of evaluations
+     * @return sweep_result reference to \f$u^{(n)}\f$, its time, the times of the kept stages, number of evaluations (\f$n-1\f$)
      */
     template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename array_t, std::size_t... offsets>
     sweep_result<state_t, value_t, sizeof...( offsets )>
-    chebyshev_sweep( problem_t& f,
+    chebyshev_sweep_from( problem_t& f,
         poly_t const& poly,
         typename poly_t::plan_t const& plan,
         std::size_t n_stages,
         value_t tn,
         value_t h,
         state_t& u0,
+        state_t const& f_u0,
         array_t& U,
         keep_stages<offsets...> = {} )
     {
@@ -134,9 +141,8 @@ namespace ponio::runge_kutta::stabilized
             // u^{(1)} = u^{(0)} + \tilde{\mu}_1 h F( u^{(0)} )
             auto const coeffs_1 = recurrence.next();
 
-            f( tn, u0, fe_tmp );
             u_jm2 = u0;
-            u_jm1 = u0 + coeffs_1.mu_t * h * fe_tmp;
+            u_jm1 = u0 + coeffs_1.mu_t * h * f_u0;
 
             value_t t_jm1 = tn + coeffs_1.c * h;
             capture( 1, u_jm1, t_jm1 );
@@ -159,7 +165,7 @@ namespace ponio::runge_kutta::stabilized
             }
 
             // u_jm1 -> u^{(n)}
-            return { u_jm1, t_jm1, t_kept, n_stages };
+            return { u_jm1, t_jm1, t_kept, n_stages - 1 };
         }
         else // poly_t::uses_u0
         {
@@ -170,21 +176,21 @@ namespace ponio::runge_kutta::stabilized
             // | 1     | u_jm1       | $u^{(j-1)}$ previous stage; $u^{(n)}$ at last |
             // | 2     | u_jm2       | $u^{(j-2)}$ previous stage                    |
             // | 3     | fe_tmp      | temporary output of $F$                       |
-            // | 4     | fe_0        | $F(u^{(0)})$                                  |
             // | 5+i   | kept stages | $u^{(d+o_i)}$, $d$ degree of the plan         |
+            //
+            // > F(u^{(0)}) is given by the caller (slot 4 when it is computed by `chebyshev_sweep`)
 
             auto& u_j    = U[0];
             auto& u_jm1  = U[1];
             auto& u_jm2  = U[2];
             auto& fe_tmp = U[3];
-            auto& fe_0   = U[4];
+            auto& fe_0   = f_u0;
 
             value_t const one = static_cast<value_t>( 1. );
 
             // u^{(1)} = u^{(0)} + \tilde{\mu}_1 h F( u^{(0)} )
             auto const coeffs_1 = recurrence.next();
 
-            f( tn, u0, fe_0 );
             u_jm2 = u0;
             u_jm1 = u0 + coeffs_1.mu_t * h * fe_0;
 
@@ -214,8 +220,54 @@ namespace ponio::runge_kutta::stabilized
             }
 
             // u_jm1 -> u^{(n)}
-            return { u_jm1, t_jm1, t_kept, n_stages };
+            return { u_jm1, t_jm1, t_kept, n_stages - 1 };
         }
+    }
+
+    /**
+     * @brief Chebyshev sweep: computes \f$F(u^{(0)})\f$, then the stages \f$u^{(1)}, \dots, u^{(n)}\f$ of a stabilized polynomial
+     * family (see `chebyshev_sweep_from`)
+     *
+     * \f$F(u^{(0)})\f$ is stored in the slot 3 of the work array for a family without \f$u^{(0)}\f$ term (it is only needed by the
+     * first stage), in the slot 4 otherwise.
+     *
+     * @tparam poly_t    family of polynomials
+     * @tparam problem_t type of operator \f$F\f$
+     * @tparam value_t   type of time
+     * @tparam state_t   type of state
+     * @tparam array_t   type of the work array
+     * @tparam offsets   offsets of the kept stages
+     * @param f        operator \f$F\f$
+     * @param poly     family of polynomials
+     * @param plan     plan of the step
+     * @param n_stages number \f$n \geq 1\f$ of stages to compute (degree of the plan, plus the stages beyond it)
+     * @param tn       current time \f$t^n\f$
+     * @param h        step of the recurrence (\f$\Delta t\f$, or \f$\alpha\Delta t\f$ in PIROCK)
+     * @param u0       current state \f$u^{(0)} = u^n\f$
+     * @param U        work array
+     * @param keep     stages to keep
+     * @return sweep_result reference to \f$u^{(n)}\f$, its time, the times of the kept stages, number of evaluations (\f$n\f$)
+     */
+    template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename array_t, std::size_t... offsets>
+    sweep_result<state_t, value_t, sizeof...( offsets )>
+    chebyshev_sweep( problem_t& f,
+        poly_t const& poly,
+        typename poly_t::plan_t const& plan,
+        std::size_t n_stages,
+        value_t tn,
+        value_t h,
+        state_t& u0,
+        array_t& U,
+        keep_stages<offsets...> keep = {} )
+    {
+        // F( u^{(0)} ) in fe_tmp, or in fe_0 for a family with u^{(0)} term
+        auto& f_u0 = U[poly_t::uses_u0 ? 4 : 3];
+        f( tn, u0, f_u0 );
+
+        auto sweep = chebyshev_sweep_from( f, poly, plan, n_stages, tn, h, u0, f_u0, U, keep );
+        sweep.n_eval += 1;
+
+        return sweep;
     }
 
 } // namespace ponio::runge_kutta::stabilized
