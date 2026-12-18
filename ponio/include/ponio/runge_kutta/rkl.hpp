@@ -72,6 +72,18 @@ namespace ponio::runge_kutta::legendre
                  / static_cast<value_t>( N_stages * N_stages + N_stages );
         }
 
+        /**
+         * @brief compute the time of stage \f$j\f$, \f$c_j = \frac{j^2+j}{s^2+s}\f$ with \f$s\f$ the number of stages
+         *
+         * @tparam j index \f$j\f$
+         */
+        template <std::size_t j>
+        static constexpr value_t
+        c()
+        {
+            return static_cast<value_t>( j * j + j ) / static_cast<value_t>( N_stages * N_stages + N_stages );
+        }
+
         explicit_rkl1()
         {
             _info.number_of_eval = N_stages;
@@ -91,13 +103,13 @@ namespace ponio::runge_kutta::legendre
          * @param ui temporary step
          * @param yi computed output step
          *
-         * @details \f$y^{(j)} = \mu_j y^{(j-1)} + \nu_j y^{(j-2)} + \tilde{\mu}_j \Delta t f(t^n, y^{(j-1)})\f$
+         * @details \f$y^{(j)} = \mu_j y^{(j-1)} + \nu_j y^{(j-2)} + \tilde{\mu}_j \Delta t f(t^n + c_{j-1}\Delta t, y^{(j-1)})\f$
          */
         template <typename problem_t, typename state_t, typename array_ki_t, std::size_t j>
         void
         stage( Stage<j>, problem_t& f, value_t tn, state_t&, array_ki_t const& Yj, value_t dt, state_t& ui, state_t& yi )
         {
-            f( tn, Yj[j - 1], ui );
+            f( tn + c<j - 1>() * dt, Yj[j - 1], ui );
             yi = mu<j>() * Yj[j - 1] + nu<j>() * Yj[j - 2] + mu_t<j>() * dt * ui; // be careful Yj[j] is y^{(j+1)}
         }
 
@@ -319,6 +331,32 @@ namespace ponio::runge_kutta::legendre
             return -details::a_v<value_t, j - 1> * mu_t<j>();
         }
 
+        /**
+         * @brief compute the time of stage \f$j\f$
+         *
+         * @tparam j index \f$j\f$
+         *
+         * @details \f$c_j = \frac{j^2+j-2}{s^2+s-2} = \frac{j^2+j-2}{4}w_1\f$ for \f$1<j\f$, \f$c_1 = \frac{c_2}{3} = \frac{w_1}{3}\f$,
+         * \f$c_0 = 0\f$
+         */
+        template <std::size_t j>
+        static constexpr value_t
+        c()
+        {
+            if constexpr ( j == 0 )
+            {
+                return static_cast<value_t>( 0. );
+            }
+            else if constexpr ( j == 1 )
+            {
+                return w1() / static_cast<value_t>( 3. );
+            }
+            else
+            {
+                return static_cast<value_t>( j * j + j - 2 ) / static_cast<value_t>( N_stages * N_stages + N_stages - 2 );
+            }
+        }
+
         explicit_rkl2()
         {
             _info.number_of_eval = N_stages;
@@ -339,14 +377,14 @@ namespace ponio::runge_kutta::legendre
          * @param ui temporary step
          * @param yi computed output step
          *
-         * @details \f$y^{(j)} = \mu_j y^{(j-1)} + \nu_j y^{(j-2)} + (1-\mu_j-\nu_j)y^{(0)} + \tilde{\mu}_j \Delta t f(t^n, y^{(j-1)}) +
-         * \gamma_j\Delta t f(t^n, y^{(0)})\f$
+         * @details \f$y^{(j)} = \mu_j y^{(j-1)} + \nu_j y^{(j-2)} + (1-\mu_j-\nu_j)y^{(0)} + \tilde{\mu}_j \Delta t f(t^n + c_{j-1}\Delta
+         * t, y^{(j-1)}) + \gamma_j\Delta t f(t^n, y^{(0)})\f$
          */
         template <typename problem_t, typename state_t, typename array_ki_t, std::size_t j>
         void
         stage( Stage<j>, problem_t& f, value_t tn, state_t& yn, array_ki_t const& Yj, value_t dt, state_t& ui, state_t& yi )
         {
-            f( tn, Yj[j - 1], ui );
+            f( tn + c<j - 1>() * dt, Yj[j - 1], ui );
             yi = mu<j>() * Yj[j - 1] + nu<j>() * Yj[j - 2] + ( 1. - mu<j>() - nu<j>() ) * yn + mu_t<j>() * dt * ui + gamma_t<j>() * Yj[0];
         }
 
@@ -406,14 +444,14 @@ namespace ponio::runge_kutta::legendre
          * @param ui temporary step
          * @param yi computed output step
          *
-         * @details \f$y^{(2)} = \mu_2 y^{(1)} + \nu_2y^n + (1-\mu_2-\nu_2)y^n + \tilde{\mu}_2\Delta tf(t^n, y^{(1)}) + \gamma_2\Delta t
-         * f(t^n, y^n)\f$
+         * @details \f$y^{(2)} = \mu_2 y^{(1)} + \nu_2y^n + (1-\mu_2-\nu_2)y^n + \tilde{\mu}_2\Delta tf(t^n + c_1\Delta t, y^{(1)}) +
+         * \gamma_2\Delta t f(t^n, y^n)\f$
          */
         template <typename problem_t, typename state_t, typename array_ki_t>
         void
         stage( Stage<2>, problem_t& f, value_t tn, state_t& yn, array_ki_t const& Yj, value_t dt, state_t& ui, state_t& yi )
         {
-            f( tn, Yj[1], ui );
+            f( tn + c<1>() * dt, Yj[1], ui );
             yi = mu<2>() * Yj[1] + nu<2>() * yn + ( 1. - mu<2>() - nu<2>() ) * yn + mu_t<2>() * dt * ui + gamma_t<2>() * Yj[0];
         }
 
