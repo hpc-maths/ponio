@@ -13,6 +13,7 @@
 #include "observer.hxx"               // IWYU pragma: keep
 #include "pirock.hxx"                 // IWYU pragma: keep
 #include "problem.hxx"                // IWYU pragma: keep
+#include "reaction_solver.hxx"        // IWYU pragma: keep
 #include "rock.hxx"                   // IWYU pragma: keep
 #include "solver.hxx"                 // IWYU pragma: keep
 #include "stabilized.hxx"             // IWYU pragma: keep

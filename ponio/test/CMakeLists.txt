@@ -1,7 +1,9 @@
 find_package(doctest)
 
 add_executable(ponio_tests main.cpp)
-target_link_libraries(ponio_tests ponio doctest::doctest)
+# the reentrance test of the reaction solvers runs two methods in two threads
+find_package(Threads REQUIRED)
+target_link_libraries(ponio_tests ponio doctest::doctest Threads::Threads)
 # generator of the references of the methods of main, run again by the reference tests (ponio/test/reference, pytest)
 add_executable(reference_gen_main reference/gen_main.cpp)
 target_link_libraries(reference_gen_main ponio)
