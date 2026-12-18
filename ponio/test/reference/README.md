@@ -7,7 +7,7 @@ The data come from three sources:
 
 | Source | Methods | Generator |
 |---|---|---|
-| `main` (`ponio/include` at da85343) | ROCK2, ROCK4, RKC2, RKL1, RKL2 | `gen_main.cpp` |
+| `main` (`ponio/include` at 5e5cd13) | ROCK2, ROCK4, RKC2, RKL1, RKL2 | `gen_main.cpp` |
 | PR #107 (`ponio/include` at 003e478) | PIROCK RD, DA and RDA | `gen_pr107.cpp` |
 | PR #109 (`ponio/include` at 5804b93) | mRKC, mROCK2, RKC1 | `gen_pr109.cpp` |
 
@@ -62,7 +62,7 @@ Rules of the comparison (`reference_data.compare`):
 - the final state is compared relative to $\|u_{ref}\|_\infty$ and not to $\max(1, \|u_{ref}\|_\infty)$: the final state of `lin` is about $e^{-50}$, so a criterion with $\max(1, \cdot)$ would accept anything.
 
 The times `t` are not compared: they are the sums of the steps.
-The cases are autonomous, so no recorded value depends on the times at which a method evaluates its operators: a wrong stage time (the bug fixed by PR #111 in ROCK4) matches every file. A rewritten method also needs an order test on a non-autonomous problem.
+The cases are autonomous, so no recorded value depends on the times at which a method evaluates its operators: a wrong stage time (the bugs fixed by PR #111 in ROCK4 and PR #124 in RKL1 and RKL2) matches every file. A rewritten method also needs a test on a non-autonomous problem, such as `stage_times::non_autonomous_as_autonomous`.
 
 `n_stages` and `err` are the values of `info()` of the method, whose meaning depends on the source (see the metadata `n_stages` and `err` of each file).
 A new implementation that defines them differently must map them before comparing.
@@ -76,13 +76,13 @@ From the root of the main checkout:
 
 ```bash
 git fetch upstream 'refs/pull/107/head:refs/remotes/pr/107' 'refs/pull/109/head:refs/remotes/pr/109'
-git worktree add --detach worktree/ref-main da85343
+git worktree add --detach worktree/ref-main 5e5cd13
 git worktree add --detach worktree/ref-pr107 9ce257c
 git worktree add --detach worktree/ref-pr109 5804b93
 ```
 
 The data of `main` come from `worktree/ref-main`, not from the checkout, so that regenerating the files after a rewrite of the methods keeps the data of `main` as they are.
-`generate.py` stops if `ponio/include` of a tree was last changed by another commit than da85343 (`main`), 003e478 (PR #107) or 5804b93 (PR #109), or if it has uncommitted changes.
+`generate.py` stops if `ponio/include` of a tree was last changed by another commit than 5e5cd13 (`main`), 003e478 (PR #107) or 5804b93 (PR #109), or if it has uncommitted changes.
 
 You also need:
 
