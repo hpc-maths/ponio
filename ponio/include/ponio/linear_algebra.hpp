@@ -33,6 +33,22 @@ namespace ponio::linear_algebra
             return static_cast<matrix_type>( 1.0 );
         }
 
+        // cppcheck-suppress-begin unusedFunction
+
+        /**
+         * @brief Build the shifted scalar \f$1 - \alpha a\f$.
+         *
+         * @param matrix scalar \f$a\f$
+         * @param alpha  scalar \f$\alpha\f$
+         */
+        static constexpr matrix_type
+        identity_minus( matrix_type const& matrix, scalar_t alpha )
+        {
+            return static_cast<matrix_type>( 1.0 ) - alpha * matrix;
+        }
+
+        // cppcheck-suppress-end unusedFunction
+
         static vector_type
         solver( matrix_type const& dfx, vector_type const& fx )
         {
