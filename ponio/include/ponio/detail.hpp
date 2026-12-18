@@ -277,6 +277,48 @@ namespace ponio::detail
     }
 #endif
 
+    /**
+     * @brief calls a function on each degree of freedom of an error estimate and of the two solutions around it
+     *
+     * A range is walked element by element, recursively, so that a range of ranges is flattened; a state with an `array()` interface
+     * (Eigen) is walked through it; anything else is one degree of freedom.
+     *
+     * @tparam function_t type of the function, called as `fn( e_i, un_i, unp1_i )`
+     * @tparam state_t    type of state
+     * @param fn     function called on each degree of freedom
+     * @param error  error estimate of the step
+     * @param un     solution at \f$t^n\f$
+     * @param unp1   solution at \f$t^{n+1}\f$
+     */
+    template <typename function_t, typename state_t>
+    void
+    for_each_dof( function_t&& fn, state_t const& error, state_t const& un, state_t const& unp1 )
+    {
+        if constexpr ( std::ranges::range<state_t> )
+        {
+            auto it_un   = std::ranges::cbegin( un );
+            auto it_unp1 = std::ranges::cbegin( unp1 );
+            auto last    = std::ranges::cend( error );
+
+            for ( auto it_error = std::ranges::cbegin( error ); it_error != last; ++it_error, ++it_un, ++it_unp1 )
+            {
+                for_each_dof( fn, *it_error, *it_un, *it_unp1 );
+            }
+        }
+        else if constexpr ( requires { error.array(); } )
+        {
+            auto const error_array = error.array();
+            auto const un_array    = un.array();
+            auto const unp1_array  = unp1.array();
+
+            for_each_dof( fn, error_array, un_array, unp1_array );
+        }
+        else
+        {
+            fn( error, un, unp1 );
+        }
+    }
+
     // cppcheck-suppress-begin unusedFunction
 
     /**
@@ -307,6 +349,21 @@ namespace ponio::detail
         estimate_squared( state_t const& error, state_t const& un, state_t const& unp1, value_t a_tol, value_t r_tol )
         {
             return static_cast<value_t>( error_estimate_squared( error, un, unp1, a_tol, r_tol ) );
+        }
+
+        /**
+         * @brief calls a function on each degree of freedom, the building block of the error norms
+         *
+         * @param fn     function called as `fn( e_i, un_i, unp1_i )`
+         * @param error  error estimate of the step
+         * @param un     solution at \f$t^n\f$
+         * @param unp1   solution at \f$t^{n+1}\f$
+         */
+        template <typename function_t>
+        static void
+        for_each_dof( function_t&& fn, state_t const& error, state_t const& un, state_t const& unp1 )
+        {
+            ::ponio::detail::for_each_dof( std::forward<function_t>( fn ), error, un, unp1 );
         }
     };
 

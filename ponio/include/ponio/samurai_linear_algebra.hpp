@@ -94,6 +94,44 @@ namespace ponio::detail
 
             return accumulated / static_cast<value_t>( n_dof );
         }
+
+        /**
+         * @brief calls a function on each degree of freedom: each cell of the mesh, ghost cells excluded, and each component
+         *
+         * @param fn     function called as `fn( e_i, un_i, unp1_i )`
+         * @param error  error estimate of the step
+         * @param un     solution at \f$t^n\f$
+         * @param unp1   solution at \f$t^{n+1}\f$
+         */
+        template <typename function_t>
+        static void
+        for_each_dof( function_t&& fn, field_t const& error, field_t const& un, field_t const& unp1 )
+        {
+            using value_type = typename field_t::value_type;
+
+            // calls fn on the values of one degree of freedom, not on the views of the field
+            auto call = [&]( value_type e, value_type u_n, value_type u_np1 ) -> void
+            {
+                fn( e, u_n, u_np1 );
+            };
+
+            // for each cell of the mesh, ghost cells excluded, and each component c=0, ..., n_comp-1
+            ::samurai::for_each_cell( error.mesh(),
+                [&]( auto const& cell )
+                {
+                    if constexpr ( field_t::n_comp == 1 )
+                    {
+                        call( error[cell], un[cell], unp1[cell] );
+                    }
+                    else
+                    {
+                        for ( std::size_t c = 0; c < field_t::n_comp; ++c )
+                        {
+                            call( error[cell]( c ), un[cell]( c ), unp1[cell]( c ) );
+                        }
+                    }
+                } );
+        }
     };
 
 } // namespace ponio::detail
