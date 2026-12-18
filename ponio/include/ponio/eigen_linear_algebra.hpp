@@ -18,10 +18,12 @@
 
 // NOLINTEND(misc-include-cleaner)
 
+#include <algorithm>
 #include <cstddef>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "linear_algebra.hpp"
 
@@ -90,6 +92,223 @@ namespace ponio::linear_algebra
     };
 
     /**
+     * @brief LU factorization of an Eigen sparse matrix, owned by its user
+     *
+     * Each object holds its own `Eigen::SparseLU` solver, so that two methods, or two threads, never share a factorization. The
+     * symbolic analysis (ordering and elimination tree) depends on the sparsity pattern only: it is done by the first
+     * factorization of the object, and done again only when the pattern changes (size, or positions of the stored entries of a
+     * compressed matrix; an uncompressed matrix is always analyzed again). Every other factorization only updates the numerical
+     * factors.
+     *
+     * The factorization is a cache: a copy or a move does not carry it, since `Eigen::SparseLU` can be neither copied nor moved.
+     * The new object starts without factorization, as a default-constructed one, and an assignment drops the factorization of the
+     * target. This keeps the objects that hold a factorization (methods, Shampine's trick) copyable and movable.
+     *
+     * @tparam scalar_t type of the coefficients
+     */
+    template <typename scalar_t>
+    class sparse_lu
+    {
+      public:
+
+        using matrix_type   = Eigen::SparseMatrix<scalar_t>;           // NOLINT(misc-include-cleaner)
+        using vector_type   = Eigen::Vector<scalar_t, Eigen::Dynamic>; // NOLINT(misc-include-cleaner)
+        using solver_type   = Eigen::SparseLU<matrix_type>;            // NOLINT(misc-include-cleaner)
+        using storage_index = typename matrix_type::StorageIndex;
+
+      private:
+
+        solver_type lu;
+
+        // pattern of the last symbolic analysis: size and positions of the stored entries
+        Eigen::Index rows = -1;
+        Eigen::Index cols = -1;
+        std::vector<storage_index> outer_index;
+        std::vector<storage_index> inner_index;
+
+        bool factorized          = false;
+        std::size_t n_analyses   = 0;
+        std::size_t n_factorized = 0;
+
+        /**
+         * @brief true if @p matrix has the pattern of the last symbolic analysis
+         */
+        bool
+        same_pattern( matrix_type const& matrix ) const
+        {
+            if ( !matrix.isCompressed() || matrix.rows() != rows || matrix.cols() != cols
+                 || static_cast<std::size_t>( matrix.nonZeros() ) != inner_index.size() )
+            {
+                return false;
+            }
+
+            return std::equal( outer_index.begin(), outer_index.end(), matrix.outerIndexPtr() )
+                && std::equal( inner_index.begin(), inner_index.end(), matrix.innerIndexPtr() );
+        }
+
+        /**
+         * @brief records the pattern of @p matrix, analyzed by the solver
+         */
+        void
+        record_pattern( matrix_type const& matrix )
+        {
+            rows = matrix.rows();
+            cols = matrix.cols();
+
+            if ( matrix.isCompressed() )
+            {
+                outer_index.assign( matrix.outerIndexPtr(), matrix.outerIndexPtr() + matrix.outerSize() + 1 );
+                inner_index.assign( matrix.innerIndexPtr(), matrix.innerIndexPtr() + matrix.nonZeros() );
+            }
+            else // ! matrix.isCompressed()
+            {
+                // never the same pattern: the next factorization analyzes again
+                rows = -1;
+                outer_index.clear();
+                inner_index.clear();
+            }
+        }
+
+        /**
+         * @brief drops the factorization and the analyzed pattern
+         */
+        void
+        reset()
+        {
+            rows = -1;
+            cols = -1;
+            outer_index.clear();
+            inner_index.clear();
+            factorized   = false;
+            n_analyses   = 0;
+            n_factorized = 0;
+        }
+
+      public:
+
+        sparse_lu() = default;
+
+        /**
+         * @brief Copy constructor: the copy starts without factorization
+         */
+        sparse_lu( sparse_lu const& )
+            : sparse_lu()
+        {
+        }
+
+        /**
+         * @brief Move constructor: the new object starts without factorization
+         */
+        sparse_lu( sparse_lu&& )
+            : sparse_lu()
+        {
+        }
+
+        /**
+         * @brief Copy assignment: drops the factorization of this object
+         */
+        sparse_lu&
+        operator=( sparse_lu const& )
+        {
+            reset();
+            return *this;
+        }
+
+        /**
+         * @brief Move assignment: drops the factorization of this object
+         */
+        sparse_lu&
+        operator=( sparse_lu&& )
+        {
+            reset();
+            return *this;
+        }
+
+        ~sparse_lu() = default;
+
+        /**
+         * @brief factorizes a matrix, with a new symbolic analysis only if its pattern changed
+         *
+         * @param matrix matrix to factorize
+         * @throw std::runtime_error if the factorization fails
+         */
+        void
+        factorize( matrix_type const& matrix )
+        {
+            if ( !same_pattern( matrix ) )
+            {
+                lu.analyzePattern( matrix );
+                record_pattern( matrix );
+                ++n_analyses;
+            }
+
+            lu.factorize( matrix );
+            factorized = ( lu.info() == Eigen::Success );
+
+            if ( !factorized )
+            {
+                // the analysis is kept: it only depends on the pattern
+                throw std::runtime_error( "Eigen SparseLU factorization failed in ponio::linear_algebra::sparse_lu." );
+            }
+
+            ++n_factorized;
+        }
+
+        /**
+         * @brief solves \f$Mx = b\f$ with the factorization of the last call to factorize()
+         *
+         * @param rhs right-hand side \f$b\f$
+         * @return solution \f$x\f$
+         * @throw std::logic_error if no matrix is factorized
+         * @throw std::runtime_error if the solve fails
+         */
+        vector_type
+        solve( vector_type const& rhs ) const
+        {
+            if ( !factorized )
+            {
+                throw std::logic_error( "ponio::linear_algebra::sparse_lu: solve() before factorize()." );
+            }
+
+            vector_type solution = lu.solve( rhs );
+
+            if ( lu.info() != Eigen::Success )
+            {
+                throw std::runtime_error( "Eigen SparseLU solve failed in ponio::linear_algebra::sparse_lu." );
+            }
+
+            return solution;
+        }
+
+        /**
+         * @brief true if a matrix is factorized
+         */
+        bool
+        is_factorized() const
+        {
+            return factorized;
+        }
+
+        /**
+         * @brief number of symbolic analyses since the construction of this object
+         */
+        std::size_t
+        number_of_analyses() const
+        {
+            return n_analyses;
+        }
+
+        /**
+         * @brief number of successful factorizations since the construction of this object
+         */
+        std::size_t
+        number_of_factorizations() const
+        {
+            return n_factorized;
+        }
+    };
+
+    /**
      * @brief Linear algebra specialization for Eigen sparse matrices.
      *
      * SparseLU is used instead of a Cholesky factorization because the linear
@@ -97,57 +316,25 @@ namespace ponio::linear_algebra
      * positive definite. This makes the sparse Eigen backend applicable to a
      * broader class of problems.
      *
-     * The symbolic analysis and the numerical factorization are deliberately
-     * separated. For a fixed sparse pattern, the symbolic analysis is performed
-     * only once, while the numerical factorization may be updated whenever the
-     * matrix coefficients change.
-     *
-     * The factorization is stored in a static solver so that several solves can
-     * reuse it. In particular, this is required by simplified Newton iterations and
-     * by Shampine's trick, where the same factorized matrix may be applied more
-     * than once.
-     *
-     * @warning The solver of factorize() and solve_factorized(), and its
-     * analyzed pattern, are shared by the whole process, for every matrix of
-     * type `Eigen::SparseMatrix<scalar_t>`:
-     *   - the symbolic analysis is done by the first successful factorize() only,
-     *     so every matrix factorized afterwards must have the same size and the
-     *     same sparsity pattern;
-     *   - two methods, or two threads, that factorize through this backend
-     *     overwrite each other's factorization between factorize() and
-     *     solve_factorized().
-     *
-     * solver() does not use this shared solver.
+     * A matrix that is factorized once for several solves (simplified Newton
+     * iterations, chord method, Shampine's trick) goes to a `factorization_type`
+     * object, owned by the code that needs it: the backend has no state.
      */
     template <typename scalar_t>
     struct linear_algebra<Eigen::SparseMatrix<scalar_t>> // NOLINT(misc-include-cleaner)
     {
-        using matrix_type = Eigen::SparseMatrix<scalar_t>;           // NOLINT(misc-include-cleaner)
-        using vector_type = Eigen::Vector<scalar_t, Eigen::Dynamic>; // NOLINT(misc-include-cleaner)
-        using solver_type = Eigen::SparseLU<matrix_type>;            // NOLINT(misc-include-cleaner)
+        using matrix_type        = Eigen::SparseMatrix<scalar_t>;           // NOLINT(misc-include-cleaner)
+        using vector_type        = Eigen::Vector<scalar_t, Eigen::Dynamic>; // NOLINT(misc-include-cleaner)
+        using solver_type        = Eigen::SparseLU<matrix_type>;            // NOLINT(misc-include-cleaner)
+        using factorization_type = sparse_lu<scalar_t>;
 
-      private:
-
-        // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-        inline static matrix_type I;
-
-        // Keep the factorization available for subsequent right-hand sides.
-        // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-        inline static solver_type sparse_solver;
-
-        // The sparse pattern is assumed fixed for this Eigen backend.
-        // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-        inline static bool pattern_analyzed = false;
-
-      public:
-
-        static matrix_type const&
+        static matrix_type
         identity( vector_type const& u )
         {
-            I.resize( u.size(), u.size() );
-            I.setIdentity();
+            matrix_type id( u.size(), u.size() );
+            id.setIdentity();
 
-            return I;
+            return id;
         }
 
         /**
@@ -181,68 +368,11 @@ namespace ponio::linear_algebra
         }
 
         /**
-         * @brief Analyze and factorize a sparse matrix.
-         *
-         * The symbolic analysis is performed only on the first successful call
-         * of the process. Subsequent calls reuse the same symbolic structure and
-         * update only the numerical factorization (see the warning of this
-         * structure).
-         *
-         * @param matrix Matrix to factorize.
-         */
-        static void
-        factorize( matrix_type const& matrix )
-        {
-            if ( !pattern_analyzed )
-            {
-                sparse_solver.analyzePattern( matrix );
-            }
-
-            sparse_solver.factorize( matrix );
-
-            if ( sparse_solver.info() != Eigen::Success )
-            {
-                throw std::runtime_error( "Eigen SparseLU factorization failed in "
-                                          "ponio::linear_algebra." );
-            }
-
-            // The symbolic pattern is reusable only after a successful factorization.
-            pattern_analyzed = true;
-        }
-
-        /**
-         * @brief Solve a system using the factorization stored by factorize().
-         *
-         * This function intentionally does not perform a new factorization. It
-         * is used when several right-hand sides, Newton corrections, or
-         * Shampine inverse applications share the same linear system.
-         *
-         * @param rhs Right-hand side of the linear system.
-         *
-         * @return Solution of the factorized system.
-         */
-        static vector_type
-        solve_factorized( vector_type const& rhs )
-        {
-            vector_type solution = sparse_solver.solve( rhs );
-
-            if ( sparse_solver.info() != Eigen::Success )
-            {
-                throw std::runtime_error( "Eigen SparseLU solve failed in "
-                                          "ponio::linear_algebra." );
-            }
-
-            return solution;
-        }
-
-        /**
          * @brief Factorize a matrix and solve the associated linear system.
          *
-         * This function preserves the original linear_algebra interface. Its
-         * factorization is local to the call: it neither uses nor changes the
-         * factorization of factorize(), so it accepts matrices of any size and
-         * pattern. Code that needs to reuse the same factorization should call
-         * factorize() once and solve_factorized() for each right-hand side.
+         * The factorization is local to the call, so it accepts matrices of
+         * any size and pattern. Code that needs to reuse the same factorization
+         * should hold a `factorization_type`.
          *
          * @param matrix matrix of the linear system
          * @param rhs    right-hand side of the linear system
@@ -281,21 +411,18 @@ namespace ponio::shampine_trick
      * @brief Sparse Eigen implementation of Shampine's trick.
      *
      * Shampine's trick applies the inverse of \f$I - \alpha J\f$ one or two
-     * times, depending on the value of \f$\ell\f$. The initialization,
-     * application and finalization steps are kept explicit so that PIROCK only
-     * depends on a small Shampine interface and not on Eigen-specific solver
-     * details.
+     * times, depending on the value of \f$\ell\f$. `initialize()` evaluates the
+     * Jacobian and factorizes \f$I - \alpha J\f$, `apply()` uses this
+     * factorization as many times as needed, `finalize()` ends the sequence.
      *
-     * The object can either prepare its own SparseLU factorization or reuse the
-     * factorization already computed by the sparse linear algebra backend. In
-     * both cases, every call to apply() uses the same prepared factorization.
+     * Given to a PIROCK factory, an object of this type turns Shampine's trick
+     * on: the reaction solver of the method then applies the filter with its
+     * own factorization (see `ponio::runge_kutta::stabilized::reaction_solver`),
+     * and this object is not called. It remains usable on its own.
      *
-     * The local factorization is a cache rebuilt by initialize() at every
-     * step. A copy or a move does not carry it, since `Eigen::SparseLU` can be
-     * neither copied nor moved: the new object starts without factorization,
-     * as a default-constructed one, and initialize() must be called before
-     * apply(). This keeps the object copyable and movable, which a method
-     * holding it (PIROCK) requires.
+     * The factorization belongs to the object (`ponio::linear_algebra::sparse_lu`):
+     * a copy or a move starts without factorization, and initialize() must be
+     * called before apply().
      *
      * @tparam scalar_t type of the coefficients of the state (a column vector)
      */
@@ -303,135 +430,19 @@ namespace ponio::shampine_trick
     struct shampine_trick<Eigen::Matrix<scalar_t, size, 1, options, maxrows, 1>> // NOLINT(misc-include-cleaner)
     {
         using value_t         = scalar_t;
-        using sparse_matrix_t = Eigen::SparseMatrix<value_t>;     // NOLINT(misc-include-cleaner)
-        using sparse_solver_t = Eigen::SparseLU<sparse_matrix_t>; // NOLINT(misc-include-cleaner)
+        using sparse_matrix_t = Eigen::SparseMatrix<value_t>; // NOLINT(misc-include-cleaner)
+        using factorization_t = typename ::ponio::linear_algebra::linear_algebra<sparse_matrix_t>::factorization_type;
 
-      private:
-
-        // reaction Jacobian J, and J_R = I - \alpha J, whose factorization is held by sparse_solver
-        sparse_matrix_t J_reac;
-        sparse_matrix_t J_R;
-        sparse_solver_t sparse_solver;
-
-        // Reuse the symbolic analysis while the sparse pattern remains fixed.
-        bool sparse_pattern_analyzed = false;
-
-        // Select the PIROCK factorization instead of the local Shampine one.
-        bool use_external_factorization = false;
+        // factorization of I - \alpha J
+        factorization_t factorization;
 
         /**
-         * @brief Drop the cached matrices and the local factorization.
-         *
-         * The next initialize() analyzes the pattern again, which replaces the
-         * whole state of sparse_solver.
-         */
-        void
-        reset()
-        {
-            J_reac                     = sparse_matrix_t{};
-            J_R                        = sparse_matrix_t{};
-            sparse_pattern_analyzed    = false;
-            use_external_factorization = false;
-        }
-
-        void
-        analyze_pattern_if_needed()
-        {
-            if ( !sparse_pattern_analyzed )
-            {
-                sparse_solver.analyzePattern( J_R );
-            }
-        }
-
-        /**
-         * @brief Solve a system with the factorization selected by initialize().
-         *
-         * The external factorization is the one prepared by
-         * ponio::linear_algebra during the implicit PIROCK stages. Otherwise,
-         * the factorization stored locally by this object is used.
-         */
-        template <typename state_t>
-        state_t
-        solve( state_t const& rhs )
-        {
-            if ( use_external_factorization )
-            {
-                return ::ponio::linear_algebra::linear_algebra<sparse_matrix_t>::solve_factorized( rhs );
-            }
-
-            // sparse_pattern_analyzed is only set by a successful factorization in initialize()
-            if ( !sparse_pattern_analyzed )
-            {
-                throw std::logic_error( "Shampine's trick applied before initialize()." );
-            }
-
-            state_t solution = sparse_solver.solve( rhs );
-
-            if ( sparse_solver.info() != Eigen::Success )
-            {
-                throw std::runtime_error( "Eigen SparseLU solve failed in Shampine's trick." );
-            }
-
-            return solution;
-        }
-
-      public:
-
-        shampine_trick() = default;
-
-        /**
-         * @brief Copy constructor: the copy starts without factorization.
-         *
-         * The factorization is a cache that initialize() rebuilds, and
-         * `Eigen::SparseLU` cannot be copied.
-         */
-        shampine_trick( shampine_trick const& )
-            : shampine_trick()
-        {
-        }
-
-        /**
-         * @brief Move constructor: the new object starts without factorization.
-         *
-         * `Eigen::SparseLU` cannot be moved either.
-         */
-        shampine_trick( shampine_trick&& )
-            : shampine_trick()
-        {
-        }
-
-        /**
-         * @brief Copy assignment: drops the factorization of this object.
-         */
-        shampine_trick&
-        operator=( shampine_trick const& )
-        {
-            reset();
-            return *this;
-        }
-
-        /**
-         * @brief Move assignment: drops the factorization of this object.
-         */
-        shampine_trick&
-        operator=( shampine_trick&& )
-        {
-            reset();
-            return *this;
-        }
-
-        ~shampine_trick() = default;
-
-        /**
-         * @brief Initialize Shampine's trick with a locally factorized system.
+         * @brief Initialize Shampine's trick: factorize \f$I - \alpha J\f$.
          *
          * The reaction Jacobian is evaluated at the supplied initial guess and
          * the matrix \f$I - \alpha J\f$ is assembled. Its symbolic pattern is
-         * analyzed once per object, while its numerical factorization is updated
-         * at every call.
-         *
-         * This overload preserves the standalone behavior of the original
-         * Shampine implementation.
+         * analyzed once per object (again if it changes), while its numerical
+         * factorization is updated at every call.
          *
          * @param alpha         in Shampine's trick \f$\alpha = \gamma \Delta t\f$
          * @param jacobian_reac function that returns the Jacobian \f$J\f$ of the reaction at a given state, as an
@@ -448,37 +459,9 @@ namespace ponio::shampine_trick
                 "The Eigen implementation of Shampine's trick expects "
                 "Eigen::SparseMatrix<value_t>." );
 
-            // J_R = I - \alpha J
-            J_reac = jacobian_reac( initial_guess );
-            J_R    = ::ponio::linear_algebra::linear_algebra<sparse_matrix_t>::identity_minus( J_reac, alpha );
-
-            analyze_pattern_if_needed();
-            sparse_solver.factorize( J_R );
-
-            if ( sparse_solver.info() != Eigen::Success )
-            {
-                throw std::runtime_error( "Eigen SparseLU factorization failed in "
-                                          "Shampine's trick." );
-            }
-
-            // The symbolic pattern is considered reusable only after a successful numerical factorization.
-            sparse_pattern_analyzed    = true;
-            use_external_factorization = false;
-        }
-
-        /**
-         * @brief Initialize Shampine's trick from an existing factorization.
-         *
-         * PIROCK reuses the factorization left by the implicit stages so that
-         * Shampine's correction can apply the current LU factors directly. The
-         * factorization is the one held by
-         * `ponio::linear_algebra::linear_algebra<Eigen::SparseMatrix<value_t>>`,
-         * with the limits stated there.
-         */
-        void
-        initialize()
-        {
-            use_external_factorization = true;
+            // factorization of I - \alpha J
+            factorization.factorize(
+                ::ponio::linear_algebra::linear_algebra<sparse_matrix_t>::identity_minus( jacobian_reac( initial_guess ), alpha ) );
         }
 
         /**
@@ -486,50 +469,49 @@ namespace ponio::shampine_trick
          *
          * For \f$\ell = 1\f$, one linear solve is performed. For \f$\ell = 2\f$,
          * the first solution is reused as the right-hand side of a second solve.
-         * Both solves use the factorization selected during initialize().
+         * Both solves use the factorization of initialize().
          *
          * @tparam ell number of applications, 1 or 2
          * @param rhs    right-hand side
          * @param u_tmp  temporary state (holds the first solution when \f$\ell = 2\f$)
          * @param result \f$(I - \alpha J)^{-\ell}\f$ rhs
+         * @throw std::logic_error if initialize() was not called
          */
         template <std::size_t ell, typename state_t>
         void
-        apply( state_t const& rhs, state_t& u_tmp, state_t& result )
+        apply( state_t const& rhs, state_t& u_tmp, state_t& result ) const
         {
+            static_assert( ell == 1 || ell == 2, "Eigen Shampine's trick only supports ell = 1 or ell = 2." );
+
+            if ( !factorization.is_factorized() )
+            {
+                throw std::logic_error( "Shampine's trick applied before initialize()." );
+            }
+
             if constexpr ( ell == 1 )
             {
                 // result = (I - \alpha J)^{-1} rhs
-                result = solve( rhs );
+                result = factorization.solve( rhs );
             }
-            else if constexpr ( ell == 2 )
+            else // ell == 2
             {
                 // u_tmp = (I - \alpha J)^{-1} rhs
                 // result = (I - \alpha J)^{-1} u_tmp = (I - \alpha J)^{-2} rhs
-                u_tmp  = solve( rhs );
-                result = solve( u_tmp );
-            }
-            else
-            {
-                static_assert( ell == 1 || ell == 2, "Eigen Shampine's trick only supports ell = 1 or ell = 2." );
+                u_tmp  = factorization.solve( rhs );
+                result = factorization.solve( u_tmp );
             }
         }
 
         /**
-         * @brief Finalize the current Shampine application sequence.
+         * @brief Finalize the current Shampine application sequence: the factorization is kept for the next initialize().
          */
         void
         finalize()
         {
-            use_external_factorization = false;
         }
 
         /**
          * @brief Assemble, factorize and apply Shampine's trick.
-         *
-         * This operator preserves the original direct-call interface. New code
-         * can use initialize(), apply() and finalize() explicitly when several
-         * inverse applications share the same factorization.
          *
          * @tparam ell number of applications, 1 or 2
          * @param alpha           in Shampine's trick \f$\alpha = \gamma \Delta t\f$

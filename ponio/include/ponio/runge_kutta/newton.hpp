@@ -14,7 +14,6 @@
 #include <utility>
 
 #include "../detail.hpp"
-#include "../linear_algebra.hpp"
 #include "../ponio_config.hpp"
 
 namespace ponio::runge_kutta::nonlinear_solver
@@ -180,50 +179,6 @@ namespace ponio::runge_kutta::nonlinear_solver
     }
 
     /**
-     * @brief Solve a PIROCK implicit stage with a simplified Newton iteration, with the factorization held by the
-     * linear algebra backend.
-     *
-     * Same algorithm as the overload taking a `solve` function, where the
-     * solve is `ponio::linear_algebra::linear_algebra<matrix_t>::solve_factorized`.
-     * The caller factorizes the stage matrix with
-     * `ponio::linear_algebra::linear_algebra<matrix_t>::factorize` before the
-     * call, and @p refresh_factorization does it again.
-     *
-     * @tparam matrix_t type of the stage matrix, whose linear algebra backend provides `solve_factorized`
-     * @param f                     nonlinear residual
-     * @param x0                    initial guess
-     * @param refresh_factorization callback that rebuilds and factorizes the stage matrix
-     * @param tol                   nonlinear tolerance
-     * @param max_iter              maximum number of nonlinear iterations
-     * @param refresh_after         number of corrections performed before refreshing the factorization
-     *
-     * @return last simplified-Newton iterate
-     */
-    template <typename value_t, typename state_t, typename matrix_t, typename func_t, typename refresh_t>
-        requires std::invocable<refresh_t&, state_t const&>
-    state_t
-    pirock_newton( func_t&& f,
-        state_t const& x0,
-        refresh_t&& refresh_factorization,
-        value_t tol               = ponio::default_config::newton_tolerance,
-        std::size_t max_iter      = ponio::default_config::newton_max_iterations,
-        std::size_t refresh_after = 5 )
-    {
-        auto solve = []( state_t const& rhs ) -> state_t
-        {
-            return ::ponio::linear_algebra::linear_algebra<matrix_t>::solve_factorized( rhs );
-        };
-
-        return pirock_newton<value_t, state_t>( std::forward<func_t>( f ),
-            x0,
-            solve,
-            std::forward<refresh_t>( refresh_factorization ),
-            tol,
-            max_iter,
-            refresh_after );
-    }
-
-    /**
      * @brief Solve a nonlinear system with the chord method (modified Newton).
      *
      * The Jacobian/factorization is frozen by the caller before entering this
@@ -277,40 +232,6 @@ namespace ponio::runge_kutta::nonlinear_solver
         }
 
         return x_k;
-    }
-
-    /**
-     * @brief Solve a nonlinear system with the chord method (modified Newton), with the factorization held by the
-     * linear algebra backend.
-     *
-     * Same algorithm as the overload taking a `solve` function, where the
-     * solve is `ponio::linear_algebra::linear_algebra<matrix_t>::solve_factorized`.
-     * The caller factorizes the frozen matrix with
-     * `ponio::linear_algebra::linear_algebra<matrix_t>::factorize` before the
-     * call. This is the generic modified-Newton path used by DIRK methods when
-     * factorize() and solve_factorized() are available.
-     *
-     * @tparam matrix_t type of the frozen matrix, whose linear algebra backend provides `solve_factorized`
-     * @param f        nonlinear residual
-     * @param x0       initial guess
-     * @param tol      nonlinear tolerance
-     * @param max_iter maximum number of nonlinear iterations
-     *
-     * @return last chord-method iterate
-     */
-    template <typename value_t, typename state_t, typename matrix_t, typename func_t>
-    state_t
-    chord_method( func_t&& f,
-        state_t const& x0,
-        value_t tol          = ponio::default_config::newton_tolerance,
-        std::size_t max_iter = ponio::default_config::newton_max_iterations )
-    {
-        auto solve = []( state_t const& rhs ) -> state_t
-        {
-            return ::ponio::linear_algebra::linear_algebra<matrix_t>::solve_factorized( rhs );
-        };
-
-        return chord_method<value_t, state_t>( std::forward<func_t>( f ), x0, solve, tol, max_iter );
     }
 
 } // namespace ponio::runge_kutta::nonlinear_solver

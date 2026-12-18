@@ -36,7 +36,8 @@ namespace ponio_reference::pirock_runs
     using metadata_t = std::vector<std::pair<std::string, std::string>>;
 
     /**
-     * @brief Shampine's trick, alive for the whole process: PIROCK of PR #107 keeps a reference to it, the stabilized engine a copy
+     * @brief Shampine's trick, alive for the whole process: PIROCK of PR #107 keeps a reference to it, the stabilized engine a copy,
+     * which only turns the trick on
      */
     inline ::ponio::shampine_trick::shampine_trick<Eigen::VectorXd>&
     shampine()

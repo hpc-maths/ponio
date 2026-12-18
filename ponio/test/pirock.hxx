@@ -219,13 +219,9 @@ TEST_CASE( "pirock::diffusion_only_is_rock2" )
         auto algo = pirock::pirock<1>( pirock::alpha_fixed<double>( 1. ), constant_estimator{ 1. } ).stages( 10 );
 
         // with the deleted call operator of zero_operator, the coupling or a reaction solver would not compile here
-        static_assert( std::same_as<decltype( stab::make_reaction_solver( pb.reaction,
-                                        algo.finish.shampine,
-                                        1.,
-                                        0.,
-                                        std::declval<heat1d::state_t&>(),
-                                        std::declval<std::size_t&>() ) ),
-            stab::no_reaction_solver> );
+        static_assert(
+            std::same_as<stab::reaction_solver_t<decltype( pb.reaction ), decltype( algo.finish.shampine ), double, heat1d::state_t>,
+                stab::no_reaction_solver> );
 
         std::array<heat1d::state_t, decltype( algo )::N_storage> U;
         U.fill( heat1d::state_t( heat1d::N ) );

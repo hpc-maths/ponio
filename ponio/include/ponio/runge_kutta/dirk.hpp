@@ -157,10 +157,7 @@ namespace ponio::runge_kutta::diagonal_implicit_runge_kutta
 
                 using matrix_linear_algebra_t = ::ponio::linear_algebra::linear_algebra<matrix_t>;
 
-                constexpr bool can_reuse_factorization = requires( matrix_t const& matrix, state_t const& rhs ) {
-                                                             matrix_linear_algebra_t::factorize( matrix );
-                                                             matrix_linear_algebra_t::solve_factorized( rhs );
-                                                         };
+                constexpr bool can_reuse_factorization = ::ponio::linear_algebra::has_factorization<matrix_t, state_t, value_t>;
 
                 // Solve g( k_i ) = 0 from k_i^{(0)}. The returned iterate is not kept: the last evaluation of g,
                 // made at this iterate, leaves u_i in ui and f( t^n + c_i \Delta t, u_i ) in ki.
@@ -176,10 +173,16 @@ namespace ponio::runge_kutta::diagonal_implicit_runge_kutta
                     // M = I - a_{ii} \Delta t \partial_u f( t^n + c_i \Delta t, u_i^{(0)} )
                     // with
                     // u_i^{(0)} = u^n + \Delta t \sum_{j<i} a_{ij} k_j + \Delta t a_{ii} k_i^{(0)}
-                    matrix_t frozen_stage_matrix = dg( ki );
-                    matrix_linear_algebra_t::factorize( frozen_stage_matrix );
+                    // the factorization belongs to the stage: no state is shared with another method or thread
+                    typename matrix_linear_algebra_t::factorization_type frozen_stage_factorization;
+                    frozen_stage_factorization.factorize( dg( ki ) );
 
-                    nonlinear_solver::chord_method<value_t, state_t, matrix_t>( g, ki, tol, max_iter );
+                    auto solve = [&]( state_t const& rhs ) -> state_t
+                    {
+                        return frozen_stage_factorization.solve( rhs );
+                    };
+
+                    nonlinear_solver::chord_method<value_t, state_t>( g, ki, solve, tol, max_iter );
                 }
                 else // ! can_reuse_factorization
                 {

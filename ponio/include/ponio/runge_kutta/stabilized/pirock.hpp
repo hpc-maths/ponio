@@ -315,10 +315,13 @@ namespace ponio::runge_kutta::stabilized
         static constexpr std::string_view id          = ( ell == 0 ) ? "ROCK2" : "PIROCK";
         static constexpr bool can_couple              = ( ell > 0 );
         static constexpr bool early_rejection         = true;
-        static constexpr bool shampine_trick_enable   = !std::same_as<shampine_t, no_shampine_trick>;
+        static constexpr bool shampine_trick_enable   = is_shampine_trick_enabled_v<shampine_t>;
 
         alpha_beta_t alpha_beta;
         shampine_t shampine;
+        // the reaction solver, built at the first step with a reaction: its matrices and factorizations belong to this method
+        reaction_solver_holder reaction_solvers;
+        [[no_unique_address]] no_reaction_solver no_reaction;
 
         pirock_finish() = default;
 
@@ -566,6 +569,38 @@ namespace ponio::runge_kutta::stabilized
         }
 
         /**
+         * @brief the reaction solver of the problem, kept by this method from one step to the next
+         *
+         * Without reaction, the solver is `no_reaction_solver`, held by no object.
+         *
+         * @tparam problem_t type of the stabilized problem
+         * @tparam value_t   type of time
+         * @tparam state_t   type of state
+         */
+        template <typename problem_t, typename value_t, typename state_t>
+        auto&
+        reaction_solver()
+        {
+            using reaction_t = std::remove_cvref_t<decltype( std::declval<problem_t&>().reaction )>;
+            using solver_t   = reaction_solver_t<reaction_t, shampine_t, value_t, state_t>;
+
+            if constexpr ( std::same_as<solver_t, no_reaction_solver> )
+            {
+                return no_reaction;
+            }
+            else if constexpr ( std::constructible_from<solver_t, shampine_t const&> )
+            {
+                static_assert( ::ponio::runge_kutta::stabilized::reaction_solver<solver_t, reaction_t, value_t, state_t> );
+                return reaction_solvers.template get<solver_t>( shampine );
+            }
+            else // ! std::constructible_from<solver_t, shampine_t const&>
+            {
+                static_assert( ::ponio::runge_kutta::stabilized::reaction_solver<solver_t, reaction_t, value_t, state_t> );
+                return reaction_solvers.template get<solver_t>();
+            }
+        }
+
+        /**
          * @brief coupling of the diffusion with the reaction and the advection: computes \f$u^{n+1}\f$ and the errors \f$E_R\f$,
          * \f$E_A\f$
          *
@@ -586,9 +621,9 @@ namespace ponio::runge_kutta::stabilized
          * \f]
          * with \f$\delta_D = F_D(u^{(s+3)}) - F_D(u^{(s+1)})\f$, the \f$F_D\f$ of the coupling at \f$t_K\f$, and the filters of
          * Shampine's trick \f$\tilde{\delta}_D = (I-\gamma\Delta tJ_R)^{-\ell}\delta_D\f$, \f$\tilde{F}_A = (I-\gamma\Delta
-         * tJ_R)^{-1}F_A\f$ (identity without it). The errors are \f[ err_R = (I-\gamma\Delta tJ_R)^{-1}\frac{\Delta
-         * t}{6}\left(F_R(u^{(s+2)}) - F_R(u^{(s+1)})\right),\quad err_A = \Delta t\left(-0.15F_A(u^{(s+1)}) + 0.3F_A(u^{(s+4)}) -
-         * 0.15F_A(u^{(s+5)})\right) \f]
+         * tJ_R)^{-1}F_A\f$ (identity without it), where \f$J_R\f$ is the Jacobian of \f$F_R\f$ at \f$(t^n, K)\f$. The errors are \f[ err_R
+         * = (I-\gamma\Delta tJ_R)^{-1}\frac{\Delta t}{6}\left(F_R(u^{(s+2)}) - F_R(u^{(s+1)})\right),\quad err_A = \Delta
+         * t\left(-0.15F_A(u^{(s+1)}) + 0.3F_A(u^{(s+4)}) - 0.15F_A(u^{(s+5)})\right) \f]
          *
          * @tparam is_embedded true for an embedded method
          * @param pb         stabilized problem, with a reaction or an advection
@@ -681,8 +716,10 @@ namespace ponio::runge_kutta::stabilized
             auto f_D = counted_operator( pb.diffusion, evals.diffusion );
             auto f_A = counted_operator( pb.advection, evals.advection );
 
-            auto rs = make_reaction_solver( pb.reaction, shampine, gamma * dt, tn, K, evals.reaction );
-            static_assert( !has_R || reaction_solver<decltype( rs ), value_t, state_t> );
+            // a = \gamma \Delta t, the coefficient of the implicit stages and of Shampine's filter
+            value_t const a = gamma * dt;
+
+            auto& rs = reaction_solver<problem_t, value_t, state_t>();
 
             // u^{(s+1)} = K + \gamma \Delta t F_R( t^n, u^{(s+1)} ), and u^{(s+1)} = K without reaction
             auto& u_sp1 = [&]() -> state_t&
@@ -701,7 +738,7 @@ namespace ponio::runge_kutta::stabilized
             {
                 auto& f_R_1 = U[layout_t::f_R_1];
 
-                rs.template solve<1>( tn, K, u_sp1, f_R_1 );
+                rs.template solve<1>( pb.reaction, a, tn, K, u_sp1, f_R_1, evals.reaction );
             }
 
             f_D( t_K, u_sp1, f_D_1 );
@@ -735,7 +772,7 @@ namespace ponio::runge_kutta::stabilized
 
                 // u^{(s+1)} is no longer needed: only its evaluations are
                 auto& u_sp2 = u_s;
-                rs.template solve<2>( t_sp2, c_2, u_sp2, f_R_2 );
+                rs.template solve<2>( pb.reaction, a, t_sp2, c_2, u_sp2, f_R_2, evals.reaction );
             }
 
             // c_2 is no longer needed

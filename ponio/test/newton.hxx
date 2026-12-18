@@ -120,10 +120,6 @@ TEST_CASE( "nonlinear_solver::scalar" )
 
 #ifdef PONIO_TESTS_WITH_EIGEN
 
-// The factorization of `linear_algebra<Eigen::SparseMatrix<double>>` is shared by the whole process, and the sparsity
-// pattern is analyzed only once: every test that factorizes a sparse matrix through this backend uses a full 2x2
-// pattern.
-
 namespace newton_test
 {
     // F(x) = ( x_0^2 + x_1^2 - 4, x_0 x_1 - 1 ), whose root with x_0 > x_1 > 0 is
@@ -249,11 +245,17 @@ TEST_CASE( "nonlinear_solver::eigen_sparse_backend" )
         ++n_eval;
         return newton_test::F( x );
     };
+    // the factorization of the backend, owned by the test
+    linear_algebra_t::factorization_type factorization;
+    auto solve = [&]( vector_t const& rhs ) -> vector_t
+    {
+        return factorization.solve( rhs );
+    };
     std::size_t n_refresh = 0;
     auto refresh          = [&]( vector_t const& x )
     {
         ++n_refresh;
-        linear_algebra_t::factorize( newton_test::sparse_jacobian( x ) );
+        factorization.factorize( newton_test::sparse_jacobian( x ) );
     };
 
     vector_t x0( 2 );
@@ -271,8 +273,8 @@ TEST_CASE( "nonlinear_solver::eigen_sparse_backend" )
 
     SUBCASE( "pirock_newton" )
     {
-        linear_algebra_t::factorize( newton_test::sparse_jacobian( x0 ) );
-        vector_t const x = nl::pirock_newton<double, vector_t, matrix_t>( f, x0, refresh );
+        factorization.factorize( newton_test::sparse_jacobian( x0 ) );
+        vector_t const x = nl::pirock_newton<double>( f, x0, solve, refresh );
 
         // one evaluation of the residual per correction, the last one excepted, and one for the initial guess
         INFO( "simplified Newton corrections: ", n_eval, ", refreshes: ", n_refresh );
@@ -283,8 +285,8 @@ TEST_CASE( "nonlinear_solver::eigen_sparse_backend" )
 
     SUBCASE( "chord_method" )
     {
-        linear_algebra_t::factorize( newton_test::sparse_jacobian( x0 ) );
-        vector_t const x = nl::chord_method<double, vector_t, matrix_t>( f, x0 );
+        factorization.factorize( newton_test::sparse_jacobian( x0 ) );
+        vector_t const x = nl::chord_method<double>( f, x0, solve );
 
         // one evaluation of the residual per iteration, and one for the initial guess
         INFO( "chord iterations: ", n_eval - 1 );
