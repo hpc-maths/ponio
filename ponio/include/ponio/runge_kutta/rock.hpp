@@ -198,10 +198,11 @@ namespace ponio::runge_kutta::rock
     template <typename eig_computer_t, bool is_embedded = false, typename value_t = double, typename stage_policy_t = stabilized::adaptive_stages>
     using rock2_method = stabilized::stabilized_rk<stabilized::rock2_poly<value_t>,
         stabilized::rock2_finish,
-        stabilized::rock2_controller<value_t>,
+        stabilized::rock_standard<2, value_t>,
         is_embedded,
         stage_policy_t,
-        eig_computer_t>;
+        eig_computer_t,
+        stabilized::scaled_rms_max>;
 
     /**
      * @brief ROCK4 method on the stabilized engine
@@ -214,10 +215,11 @@ namespace ponio::runge_kutta::rock
     template <typename eig_computer_t, bool is_embedded = false, typename value_t = double, typename stage_policy_t = stabilized::adaptive_stages>
     using rock4_method = stabilized::stabilized_rk<stabilized::rock4_poly<value_t>,
         stabilized::rock4_finish,
-        stabilized::rock4_controller<value_t>,
+        stabilized::rock_standard<4, value_t>,
         is_embedded,
         stage_policy_t,
-        eig_computer_t>;
+        eig_computer_t,
+        stabilized::scaled_rms_unp1>;
 
     /**
      * @brief helper to build a ROCK2 method
