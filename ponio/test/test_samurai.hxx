@@ -261,3 +261,72 @@ TEST_CASE( "samurai::order::pirock" )
             WARN( a == doctest::Approx( 2 ).epsilon( 0.05 ) );
         } );
 }
+
+TEST_CASE( "samurai::error_algebra" )
+{
+    // The estimate is averaged over the cells of the mesh and the components of the field: the ghost cells, filled
+    // with a large error, must not weigh in it.
+    constexpr std::size_t dim = 1;
+    using box_t               = samurai::Box<double, dim>;
+    using point_t             = typename box_t::point_t;
+
+    point_t box_corner1, box_corner2;
+    box_corner1.fill( 0. );
+    box_corner2.fill( 1. );
+    box_t box( box_corner1, box_corner2 );
+    auto config = samurai::mesh_config<dim>().min_level( 4 ).max_level( 4 );
+    auto mesh   = samurai::mra::make_mesh( box, config );
+
+    using mesh_id_t = typename decltype( mesh )::mesh_id_t;
+    REQUIRE( mesh.nb_cells( mesh_id_t::cells ) == 16 );
+    REQUIRE( mesh.nb_cells( mesh_id_t::reference ) > mesh.nb_cells( mesh_id_t::cells ) );
+
+    double const a_tol = 0.5;
+    double const r_tol = 0.25;
+
+    // even cells: |e| = 0.3, scale 0.5 + 0.25 * max(1, 2) = 1 ; odd cells: |e| = 1, scale 0.5 + 0.25 * max(0, 2) = 1
+    double const expected = ( 0.3 * 0.3 + 1.0 * 1.0 ) / 2.;
+
+    SUBCASE( "scalar field" )
+    {
+        auto error = samurai::make_scalar_field<double>( "error", mesh, 1e3 );
+        auto un    = samurai::make_scalar_field<double>( "un", mesh, 0. );
+        auto unp1  = samurai::make_scalar_field<double>( "unp1", mesh, 0. );
+
+        samurai::for_each_cell( mesh,
+            [&]( auto const& cell )
+            {
+                bool const even = cell.indices[0] % 2 == 0;
+                error[cell]     = even ? 0.3 : -1.0;
+                un[cell]        = even ? 1.0 : 0.0;
+                unp1[cell]      = even ? -2.0 : 2.0;
+            } );
+
+        using field_t = decltype( error );
+        static_assert( ponio_samurai::is_samurai_field<field_t> );
+        CHECK( ponio::detail::error_algebra<field_t>::estimate_squared( error, un, unp1, a_tol, r_tol ) == doctest::Approx( expected ) );
+    }
+
+    SUBCASE( "vector field" )
+    {
+        auto error = samurai::make_vector_field<double, 2>( "error", mesh, 1e3 );
+        auto un    = samurai::make_vector_field<double, 2>( "un", mesh, 0. );
+        auto unp1  = samurai::make_vector_field<double, 2>( "unp1", mesh, 0. );
+
+        samurai::for_each_cell( mesh,
+            [&]( auto const& cell )
+            {
+                error[cell]( 0 ) = 0.3;
+                un[cell]( 0 )    = 1.0;
+                unp1[cell]( 0 )  = -2.0;
+
+                error[cell]( 1 ) = -1.0;
+                un[cell]( 1 )    = 0.0;
+                unp1[cell]( 1 )  = 2.0;
+            } );
+
+        using field_t = decltype( error );
+        static_assert( ponio_samurai::is_samurai_field<field_t> );
+        CHECK( ponio::detail::error_algebra<field_t>::estimate_squared( error, un, unp1, a_tol, r_tol ) == doctest::Approx( expected ) );
+    }
+}

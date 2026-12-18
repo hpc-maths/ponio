@@ -5,6 +5,7 @@
 #pragma once
 
 #include <tuple>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -21,6 +22,8 @@ enum struct class_method
     additive_method,
     RD_method,
     RDA_method,
+    DA_method,
+    D_method,
     splitting_method
 };
 
@@ -140,16 +143,41 @@ struct test_order
                 }
             }
         }
-        else if constexpr ( type == class_method::RD_method )
+        else if constexpr ( type == class_method::RD_method || type == class_method::RDA_method || type == class_method::DA_method
+                            || type == class_method::D_method )
         {
-            // In additive Runge-Kutta method, one of method could be higher order than other (so we don't test equality)
-            for ( auto lambda : { 0.5, 1. / 3., 2. / 3., 0., 1. } )
+            // PIROCK: the method on the reaction (or the advection) may be of higher order than the coupling, so the order is a
+            // lower bound
+            auto check_order = []( double lambda )
+            {
+                if constexpr ( type == class_method::RD_method )
+                {
+                    return RD_method::check_order( rk_t(), lambda );
+                }
+                else if constexpr ( type == class_method::RDA_method )
+                {
+                    return RDA_method::check_order( rk_t(), lambda );
+                }
+                else if constexpr ( type == class_method::DA_method )
+                {
+                    return DA_method::check_order( rk_t(), lambda );
+                }
+                else // type == class_method::D_method
+                {
+                    return D_method::check_order( rk_t() );
+                }
+            };
+
+            auto const lambdas = ( type == class_method::D_method ) ? std::vector<double>{ 1. }
+                                                                    : std::vector<double>{ 0.5, 1. / 3., 2. / 3., 0., 1. };
+
+            for ( auto lambda : lambdas )
             {
                 double computed_order;
                 double computed_cst;
 
                 // use std::tie because of a bug in clang++-15
-                std::tie( computed_order, computed_cst ) = RD_method::check_order( rk_t(), lambda );
+                std::tie( computed_order, computed_cst ) = check_order( lambda );
 
                 INFO( "test order of ", rk_t::id );
                 INFO( "lambda: ", lambda );
@@ -159,34 +187,8 @@ struct test_order
 
                 if ( computed_cst > -8. ) // error is to close than computer error
                 {
-                    WARN( computed_order >= doctest::Approx( rk_t::order ).epsilon( 0.05 ) );
-                }
-                else
-                {
-                    WARN( computed_order >= doctest::Approx( rk_t::order ).epsilon( 2. ) );
-                }
-            }
-        }
-        else if constexpr ( type == class_method::RDA_method )
-        {
-            // In additive Runge-Kutta method, one of method could be higher order than other (so we don't test equality)
-            for ( auto lambda : { 0.5, 1. / 3., 2. / 3., 0., 1. } )
-            {
-                double computed_order;
-                double computed_cst;
-
-                // use std::tie because of a bug in clang++-15
-                std::tie( computed_order, computed_cst ) = RDA_method::check_order( rk_t(), lambda );
-
-                INFO( "test order of ", rk_t::id );
-                INFO( "lambda: ", lambda );
-                INFO( "theoretical order: ", rk_t::order );
-                INFO( "computed order   : ", computed_order );
-                INFO( "computed error constant: ", computed_cst );
-
-                if ( computed_cst > -8. ) // error is to close than computer error
-                {
-                    WARN( computed_order >= doctest::Approx( rk_t::order ).epsilon( 0.05 ) );
+                    CHECK( computed_order >= doctest::Approx( rk_t::order ).epsilon( 0.05 ) );
+                    WARN( computed_order == doctest::Approx( rk_t::order ).epsilon( 0.05 ) );
                 }
                 else
                 {
@@ -299,6 +301,35 @@ TEST_CASE( "order::pirock_RDA" )
     // clang-format on
 
     test_order<class_method::RDA_method>::on<pirock_methods>();
+}
+
+TEST_CASE( "order::pirock_DA" )
+{
+    // clang-format off
+    using pirock_methods = std::tuple<
+        decltype( ponio::runge_kutta::pirock::pirock_DA() ),
+        decltype( ponio::runge_kutta::pirock::pirock_DA_a1() ),
+        decltype( ponio::runge_kutta::pirock::pirock_DA_b0() )
+    >;
+    // clang-format on
+
+    test_order<class_method::DA_method>::on<pirock_methods>();
+}
+
+TEST_CASE( "order::pirock_D" )
+{
+    // PIROCK on a problem made of a diffusion only: the factories of every variant
+    // clang-format off
+    using pirock_methods = std::tuple<
+        decltype( ponio::runge_kutta::pirock::pirock() ),
+        decltype( ponio::runge_kutta::pirock::pirock_a1() ),
+        decltype( ponio::runge_kutta::pirock::pirock_b0() ),
+        decltype( ponio::runge_kutta::pirock::pirock_DA() ),
+        decltype( ponio::runge_kutta::pirock::pirock_RDA_a1() )
+    >;
+    // clang-format on
+
+    test_order<class_method::D_method>::on<pirock_methods>();
 }
 
 TEST_CASE( "order::splitting[odd]" )

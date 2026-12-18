@@ -332,8 +332,8 @@ TEST_CASE( "number_of_eval::pirock" )
     while ( it_sol->time < t_span.back() )
     {
         ++it_sol;
-        cumulative_counter_ex += std::get<0>( it_sol.info().number_of_eval );
-        cumulative_counter_im += std::get<1>( it_sol.info().number_of_eval );
+        cumulative_counter_ex += it_sol.info().evals.diffusion;
+        cumulative_counter_im += it_sol.info().evals.reaction;
     }
 
     CHECK( cumulative_counter_im == manual_counter_im );

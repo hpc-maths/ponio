@@ -415,6 +415,104 @@ namespace RDA_method
 
 } // namespace RDA_method
 
+namespace DA_method
+{
+    template <typename Algorithm_t, typename T = double>
+    auto
+    solve_exp( Algorithm_t& algo, T dt, T Tf, T lambda )
+    {
+        using state_t = T;
+
+        // PIROCK diffusion-advection: the diffusion first, then the advection
+        auto pb = ponio::make_problem(
+            [=]( T, state_t y, state_t& dy )
+            {
+                dy = lambda * y;
+            },
+            [=]( T, state_t y, state_t& dy )
+            {
+                dy = ( 1. - lambda ) * y;
+            } );
+
+        state_t y0                 = 1.0;
+        ponio::time_span<T> t_span = { 0., Tf };
+
+        auto obs = []( T, state_t, T ) {};
+        return ::ponio::solve( pb, algo, y0, t_span, dt, obs );
+    }
+
+    template <typename Algorithm_t, typename T = double>
+    auto
+    check_order( Algorithm_t algo = Algorithm_t(), T lambda = 0.33 )
+    {
+        std::vector<T> errors;
+        std::vector<T> dts;
+
+        T Tf = 1.0;
+
+        T u_exa = std::exp( Tf );
+
+        for ( auto n_iter : { 50, 25, 20, 15, 10 } )
+        {
+            T dt    = Tf / n_iter;
+            T u_sol = solve_exp( algo, dt, Tf, lambda );
+            errors.push_back( std::log( error( u_exa, u_sol ) ) );
+            dts.push_back( std::log( dt ) );
+        }
+
+        return mayor_method( dts, errors );
+    }
+
+} // namespace DA_method
+
+namespace D_method
+{
+    /**
+     * @brief solves \f$\dot{y} = y\f$ given as a problem made of a diffusion only (`make_stabilized_problem( diffusion( f ) )`)
+     */
+    template <typename Algorithm_t, typename T = double>
+    auto
+    solve_exp( Algorithm_t& algo, T dt, T Tf )
+    {
+        using state_t = T;
+
+        auto pb = ponio::runge_kutta::stabilized::make_stabilized_problem( ponio::runge_kutta::stabilized::diffusion(
+            []( T, state_t y, state_t& dy )
+            {
+                dy = y;
+            } ) );
+
+        state_t y0                 = 1.0;
+        ponio::time_span<T> t_span = { 0., Tf };
+
+        auto obs = []( T, state_t, T ) {};
+        return ::ponio::solve( pb, algo, y0, t_span, dt, obs );
+    }
+
+    template <typename Algorithm_t, typename T = double>
+    auto
+    check_order( Algorithm_t algo = Algorithm_t() )
+    {
+        std::vector<T> errors;
+        std::vector<T> dts;
+
+        T Tf = 1.0;
+
+        T u_exa = std::exp( Tf );
+
+        for ( auto n_iter : { 50, 25, 20, 15, 10 } )
+        {
+            T dt    = Tf / n_iter;
+            T u_sol = solve_exp( algo, dt, Tf );
+            errors.push_back( std::log( error( u_exa, u_sol ) ) );
+            dts.push_back( std::log( dt ) );
+        }
+
+        return mayor_method( dts, errors );
+    }
+
+} // namespace D_method
+
 namespace splitting_method
 {
 

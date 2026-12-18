@@ -33,12 +33,53 @@ namespace ponio::linear_algebra
             return static_cast<matrix_type>( 1.0 );
         }
 
+        // cppcheck-suppress-begin unusedFunction
+
+        /**
+         * @brief Build the shifted scalar \f$1 - \alpha a\f$.
+         *
+         * @param matrix scalar \f$a\f$
+         * @param alpha  scalar \f$\alpha\f$
+         */
+        static constexpr matrix_type
+        identity_minus( matrix_type const& matrix, scalar_t alpha )
+        {
+            return static_cast<matrix_type>( 1.0 ) - alpha * matrix;
+        }
+
+        // cppcheck-suppress-end unusedFunction
+
         static vector_type
         solver( matrix_type const& dfx, vector_type const& fx )
         {
             return fx / dfx;
         }
     };
+
+    /**
+     * @brief concept of a backend that factorizes a matrix once for several solves
+     *
+     * `linear_algebra<matrix_t>::factorization_type` is a factorization owned by its user: `f.factorize( m )` factorizes a
+     * matrix, `f.solve( b )` returns the solution \f$x\f$ of \f$mx = b\f$ with the last factorization. The backend also builds
+     * \f$I - \alpha m\f$ with `identity_minus`.
+     *
+     * @tparam matrix_t type of matrix
+     * @tparam vector_t type of vector
+     * @tparam scalar_t type of the scalar \f$\alpha\f$
+     */
+    template <typename matrix_t, typename vector_t, typename scalar_t>
+    concept has_factorization = requires( typename linear_algebra<matrix_t>::factorization_type& f,
+        matrix_t const& matrix,
+        vector_t const& rhs,
+        scalar_t alpha ) {
+                                    {
+                                        linear_algebra<matrix_t>::identity_minus( matrix, alpha )
+                                        } -> std::convertible_to<matrix_t>;
+                                    f.factorize( matrix );
+                                    {
+                                        f.solve( rhs )
+                                        } -> std::convertible_to<vector_t>;
+                                };
 
     template <typename state_t>
     struct operator_algebra
