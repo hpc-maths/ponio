@@ -112,6 +112,21 @@ where :math:`\mu_j`, :math:`\nu_j` and :math:`\kappa_j` coefficients coming from
 + **stages:** dynamic number of stages
 + **order:** 4
 
+Error norm and time step controller
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An embedded stabilized method (``rock2<true>()``, ``rock4<true>()``) accepts a step when the norm of its error estimate is lower than 1. The norm and the controller of the time step are chosen on the method:
+
+.. code-block:: cpp
+
+  namespace stab = ponio::runge_kutta::stabilized;
+  auto method = ponio::runge_kutta::rock::rock2<true>().norm( stab::scaled_max_norm() ).controller( stab::watts_gustafsson<>() );
+
++ **norms:** ``scaled_rms_max`` (default of ROCK2, scale :math:`\max(|u^n_i|, |u^{n+1}_i|)`), ``scaled_rms_unp1`` (default of ROCK4, scale :math:`|u^{n+1}_i|`), ``scaled_max_norm``, or any callable ``n( e, un, unp1, atol, rtol )``. The ghost cells of a samurai field are not degrees of freedom and do not weigh in the norm.
++ **controllers:** ``rock_standard<p>`` (default of ROCK2 with :math:`p=2` and of ROCK4 with :math:`p=4`), ``watts_gustafsson<p>``, ``pirock_controller`` (controller of PIROCK), or any type that satisfies the concept ``step_controller``.
+
+A method also accepts a problem with named operators: ``stab::make_stabilized_problem( stab::diffusion( f ) )``.
+
 Runge-Kutta Legendre method
 ---------------------------
 
