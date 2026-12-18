@@ -12,6 +12,8 @@
 #include "runge_kutta/erk.hpp"
 #include "runge_kutta/exprk.hpp"
 #include "runge_kutta/lrk.hpp"
+#include "runge_kutta/mrkc.hpp"
+#include "runge_kutta/mrock.hpp"
 #include "runge_kutta/rkc.hpp"
 #include "runge_kutta/rkl.hpp"
 
