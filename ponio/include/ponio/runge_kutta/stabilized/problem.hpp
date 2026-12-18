@@ -300,6 +300,60 @@ namespace ponio::runge_kutta::stabilized
         };
     } // namespace roles
 
+    /**
+     * @brief operators that the roles of a factory can give besides the diffusion: the work array of a method is sized for them
+     *
+     * A `stabilized_problem` given to a method may hold fewer operators than its roles, not more.
+     *
+     * @tparam roles_t roles of the operators of a problem
+     */
+    template <typename roles_t>
+    struct roles_capacity
+    {
+        static constexpr bool reaction  = false;
+        static constexpr bool advection = false;
+    };
+
+    template <>
+    struct roles_capacity<roles::imex>
+    {
+        static constexpr bool reaction  = true;
+        static constexpr bool advection = false;
+    };
+
+    template <std::size_t d, std::size_t r, std::size_t a>
+    struct roles_capacity<roles::indexed<d, r, a>>
+    {
+        static constexpr bool reaction  = r != roles::absent;
+        static constexpr bool advection = a != roles::absent;
+    };
+
+    /**
+     * @brief operator that counts its evaluations, or `zero_operator` if the operator is absent
+     *
+     * A call to an absent operator still does not compile.
+     *
+     * @param f      operator
+     * @param n_eval counter of evaluations
+     */
+    template <typename operator_t>
+    auto
+    counted_operator( operator_t& f, std::size_t& n_eval )
+    {
+        if constexpr ( is_zero_v<operator_t> )
+        {
+            return zero_operator{};
+        }
+        else
+        {
+            return [&f, &n_eval]( auto t, auto& u, auto& du ) -> void
+            {
+                ++n_eval;
+                f( t, u, du );
+            };
+        }
+    }
+
     namespace detail
     {
         /**

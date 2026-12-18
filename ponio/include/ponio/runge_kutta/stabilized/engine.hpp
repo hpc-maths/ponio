@@ -20,6 +20,7 @@
 #include "controller.hpp"
 #include "error_norm.hpp"
 #include "finish.hpp"
+#include "pirock.hpp"
 #include "polynomial.hpp"
 #include "problem.hpp"
 #include "spectral_radius.hpp"
@@ -39,12 +40,17 @@ namespace ponio::runge_kutta::stabilized
      * 1. the dimensioning: plan of the step (number of stages \f$s\f$...) from the spectral radius of \f$F_D\f$, or from the fixed
      *    number of stages;
      * 2. the Chebyshev sweep: stages \f$u^{(1)}, \dots, u^{(d)}\f$, with \f$d\f$ the degree of the plan;
-     * 3. the finishing procedure: \f$u^{n+1}\f$ and, for an embedded method, an error estimate;
-     * 4. for an embedded method, the norm of the error estimate, the acceptance or rejection of the step and the new time step, given
+     * 3. the finishing procedure, in two phases: `close_diffusion` gives \f$u_D\f$ and, for an embedded method, the error estimate
+     *    \f$err_D\f$; with a reaction or an advection (PIROCK), `couple` gives \f$u^{n+1}\f$ and the errors \f$E_R\f$, \f$E_A\f$;
+     * 4. for an embedded method, the norm of the error estimates, the acceptance or rejection of the step and the new time step, given
      *    by the controller.
      *
+     * An embedded method with a coupling may reject the step between the two phases, from \f$E_D\f$ alone, if its controller asks for
+     * it (early rejection, PR #107): no implicit stage nor evaluation of the advection is spent on a step that is already lost.
+     *
      * @tparam poly_t         family of polynomials (`rock2_poly`, `rock4_poly`, `rkc1_poly`, `rkc2_poly`, `rkl1_poly`, `rkl2_poly`)
-     * @tparam finish_t       finishing procedure (`no_finish`, `rock2_finish`, `rock4_finish`)
+     * @tparam finish_t       finishing procedure (`no_finish`, `rock2_finish`, `rock4_finish`, `pirock_finish<ell, alpha_beta_t,
+     * shampine_t>`)
      * @tparam controller_t   controller of the time step (`fixed_step_controller`, or a `step_controller`: `rock_standard<p>`,
      *                        `watts_gustafsson<p>`, `pirock_controller`)
      * @tparam _is_embedded   define if method is used as adaptive or constant time step method
@@ -70,11 +76,27 @@ namespace ponio::runge_kutta::stabilized
         static constexpr bool is_embedded          = _is_embedded;
         static constexpr bool is_fixed_stages      = is_fixed_stages_v<stage_policy_t>;
         static constexpr std::size_t N_stages      = stages::dynamic;
-        // 3 slots at least for the power method
-        static constexpr std::size_t N_storage = std::max(
-            { sweep_storage<poly_t::uses_u0, finish_t::keep::size>, finish_t::template n_storage<is_embedded>, std::size_t{ 3 } } );
-        static constexpr std::size_t order   = poly_t::order;
-        static constexpr std::string_view id = poly_t::id;
+        // operators that the problem can hold besides the diffusion
+        static constexpr bool may_have_reaction  = roles_capacity<roles_t>::reaction;
+        static constexpr bool may_have_advection = roles_capacity<roles_t>::advection;
+        static constexpr bool may_couple         = finish_t::can_couple && ( may_have_reaction || may_have_advection );
+        // 3 slots at least for the power method; F(t^n, u^n) kept after a rejection is in the last slot
+        static constexpr std::size_t N_storage = std::max( { sweep_storage<poly_t::uses_u0, finish_t::template keep<may_couple>::size>,
+            finish_t::template n_storage<is_embedded, may_have_reaction, may_have_advection>,
+            std::size_t{ 3 } } );
+        static constexpr std::size_t order     = poly_t::order;
+        // a finishing procedure may name the method (PIROCK), otherwise the family does
+        static constexpr std::string_view id = []()
+        {
+            if constexpr ( requires { finish_t::id; } )
+            {
+                return std::string_view( finish_t::id );
+            }
+            else // ! requires { finish_t::id; }
+            {
+                return std::string_view( poly_t::id );
+            }
+        }();
 
         static_assert( !is_embedded || step_controller<controller_t, value_t>, "An embedded method needs a step controller" );
 
@@ -95,7 +117,7 @@ namespace ponio::runge_kutta::stabilized
         stabilized_rk()
             requires( !is_fixed_stages && std::default_initializable<eig_computer_t> )
             : _info( default_config::tol, default_config::tol )
-            , poly()
+            , poly( finish_t::template polynomial<poly_t>() )
             , finish()
             , dt_controller()
             , stage_policy()
@@ -113,6 +135,7 @@ namespace ponio::runge_kutta::stabilized
          * @param eig_computer_ estimator of spectral radius
          * @param controller_   controller of the time step
          * @param norm_         norm of the error estimate
+         * @param finish_       finishing procedure
          * @throw std::invalid_argument if a fixed number of stages is not valid for the family
          */
         template <typename eig_t>
@@ -120,10 +143,11 @@ namespace ponio::runge_kutta::stabilized
             stage_policy_t const& stage_policy_,
             eig_t&& eig_computer_,
             controller_t const& controller_ = {},
-            norm_t const& norm_             = {} )
+            norm_t const& norm_             = {},
+            finish_t const& finish_         = {} )
             : _info( default_config::tol, default_config::tol )
             , poly( poly_ )
-            , finish()
+            , finish( finish_ )
             , dt_controller( controller_ )
             , stage_policy( stage_policy_ )
             , eig_computer( std::forward<eig_t>( eig_computer_ ) )
@@ -155,8 +179,14 @@ namespace ponio::runge_kutta::stabilized
         {
             auto spb = as_stabilized_problem( pb, roles_t() );
 
-            static_assert( !decltype( spb )::has_reaction && !decltype( spb )::has_advection,
+            constexpr bool has_R   = decltype( spb )::has_reaction;
+            constexpr bool has_A   = decltype( spb )::has_advection;
+            constexpr bool coupled = has_R || has_A;
+
+            static_assert( !coupled || finish_t::can_couple,
                 "This finishing procedure has no coupling: the problem must be made of a diffusion only" );
+            static_assert( ( !has_R || may_have_reaction ) && ( !has_A || may_have_advection ),
+                "The roles of this method give no room to this operator: build the method with a factory whose roles include it" );
 
             auto& f_D = spb.diffusion;
 
@@ -164,29 +194,89 @@ namespace ponio::runge_kutta::stabilized
 
             // 1. dimensioning: plan of the step, may reduce dt
             auto const [plan, n_eval_rho] = dimension( f_D, tn, un, dt, U );
+            auto const coeffs             = finish.coefficients( poly, plan );
 
-            // 2. Chebyshev sweep: u^{(1)}, ..., u^{(d+\ell)}
-            auto sweep = chebyshev_sweep( f_D, poly, plan, plan.degree + finish_t::ell, tn, dt, un, U, typename finish_t::keep() );
+            _info.number_of_stages = finish_t::template number_of_stages<has_R, has_A>( plan );
+            _info.evals.diffusion  = n_eval_rho;
 
-            // 3. finishing procedure: u_D and err_D
-            auto diffusion = finish.template close_diffusion<is_embedded>( f_D, poly, plan, sweep, tn, dt, un, U );
+            // 2. Chebyshev sweep: u^{(1)}, ..., u^{(d)}, up to K = u^{(d+\ell)} with a coupling, with the step \alpha \Delta t
+            std::size_t const n_stages = plan.degree + ( coupled ? finish_t::n_grafted_stages : 0 );
+            value_t const h            = coeffs.alpha * dt;
+            using keep_t               = typename finish_t::template keep<coupled>;
 
-            _info.number_of_stages = plan.s;
-            _info.evals.diffusion  = n_eval_rho + sweep.n_eval + diffusion.n_eval;
-            _info.number_of_eval   = _info.evals.total();
+            auto sweep = [&]()
+            {
+                if constexpr ( finish_t::template keeps_f_un<is_embedded> )
+                {
+                    // a rejected attempt leaves (t^n, u^n) unchanged: F_D( t^n, u^n ) of the previous attempt is still in the last slot
+                    auto& f_D_un = U[N_storage - 1];
+                    if ( !history.previous_rejected )
+                    {
+                        ++_info.evals.diffusion;
+                        f_D( tn, un, f_D_un );
+                    }
 
-            // 4. acceptance or rejection
+                    return chebyshev_sweep_from( f_D, poly, plan, n_stages, tn, h, un, f_D_un, U, keep_t() );
+                }
+                else // ! finish_t::template keeps_f_un<is_embedded>
+                {
+                    return chebyshev_sweep( f_D, poly, plan, n_stages, tn, h, un, U, keep_t() );
+                }
+            }();
+
+            // 3a. closing of the diffusion: u_D and err_D
+            auto diffusion = finish.template close_diffusion<is_embedded, coupled>( f_D, poly, plan, coeffs, sweep, tn, dt, un, U );
+
+            _info.evals.diffusion += sweep.n_eval + diffusion.n_eval;
+            _info.number_of_eval = _info.evals.total();
+
             if constexpr ( is_embedded )
             {
                 static_assert( error_norm<norm_t, state_t, value_t>, "The norm must be callable as n( e, un, unp1, atol, rtol )" );
 
-                errors<value_t> err{};
-                err.diffusion = norm_computer( diffusion.err_D, un, diffusion.u_D, _info.absolute_tolerance, _info.relative_tolerance );
+                auto norm_of = [&]( state_t const& e, state_t const& u ) -> value_t
+                {
+                    return norm_computer( e, un, u, _info.absolute_tolerance, _info.relative_tolerance );
+                };
 
+                history.time = tn;
+
+                // E_D, normalized with u_D
+                value_t const err_D = norm_of( diffusion.err_D, diffusion.u_D );
+
+                // 3b. early rejection: the coupling is not computed
+                if constexpr ( coupled && finish_t::early_rejection )
+                {
+                    errors<value_t, has_R, has_A, false> early{};
+                    early.diffusion = err_D;
+
+                    if ( dt_controller.early_reject( early ) )
+                    {
+                        _info.error   = dt_controller.combine( early );
+                        _info.success = false;
+
+                        dt_controller.reject( early, dt, history );
+                        history.rejected();
+
+                        std::swap( un, unp1 );
+                        return;
+                    }
+                }
+
+                errors<value_t, has_R, has_A> err{};
+                err.diffusion = err_D;
+
+                // 3c. coupling with the reaction and the advection: u^{n+1}, E_R and E_A
+                if constexpr ( coupled )
+                {
+                    finish.template couple<is_embedded>( spb, coeffs, sweep, diffusion, tn, dt, U, unp1, _info.evals, err, norm_of );
+                    _info.number_of_eval = _info.evals.total();
+                }
+
+                // 4. acceptance or rejection
                 _info.error   = dt_controller.combine( err );
                 _info.success = _info.error < static_cast<value_t>( 1. );
 
-                history.time           = tn;
                 value_t const dt_tried = dt;
 
                 if ( _info.success )
@@ -195,7 +285,10 @@ namespace ponio::runge_kutta::stabilized
                     history.accepted( _info.error, dt_tried );
 
                     tn = tn + dt_tried;
-                    std::swap( diffusion.u_D, unp1 );
+                    if constexpr ( !coupled )
+                    {
+                        std::swap( diffusion.u_D, unp1 );
+                    }
                 }
                 else // ! _info.success
                 {
@@ -207,8 +300,25 @@ namespace ponio::runge_kutta::stabilized
             }
             else // ! is_embedded
             {
+                if constexpr ( coupled )
+                {
+                    // the errors are not computed
+                    errors<value_t, has_R, has_A> err{};
+                    auto no_norm = []( state_t const&, state_t const& ) -> value_t
+                    {
+                        return static_cast<value_t>( 0. );
+                    };
+
+                    // 3c. coupling with the reaction and the advection: u^{n+1}
+                    finish.template couple<is_embedded>( spb, coeffs, sweep, diffusion, tn, dt, U, unp1, _info.evals, err, no_norm );
+                    _info.number_of_eval = _info.evals.total();
+                }
+                else // ! coupled
+                {
+                    std::swap( diffusion.u_D, unp1 );
+                }
+
                 tn = tn + dt;
-                std::swap( diffusion.u_D, unp1 );
             }
         }
 
@@ -299,7 +409,7 @@ namespace ponio::runge_kutta::stabilized
         auto
         rebind( new_stage_policy_t const& stage_policy_, new_controller_t const& controller_, new_norm_t const& norm_ ) const
         {
-            method_t method( poly, stage_policy_, eig_computer, controller_, norm_ );
+            method_t method( poly, stage_policy_, eig_computer, controller_, norm_, finish );
             method.info().absolute_tolerance = _info.absolute_tolerance;
             method.info().relative_tolerance = _info.relative_tolerance;
             return method;

@@ -26,16 +26,81 @@ namespace ponio::runge_kutta::stabilized
     };
 
     /**
+     * @brief coefficients of a step of a finishing procedure whose recurrence runs with the step \f$\Delta t\f$
+     *
+     * @tparam value_t type of coefficients
+     */
+    template <typename value_t>
+    struct unit_step_coefficients
+    {
+        value_t alpha = static_cast<value_t>( 1. ); ///< the recurrence runs with the step \f$\alpha\Delta t = \Delta t\f$
+    };
+
+    /**
+     * @brief members common to the finishing procedures without coupling (diffusion only)
+     *
+     * A finishing procedure gives to the engine
+     * - `n_grafted_stages`: the number \f$\ell\f$ of stages of the sweep beyond its degree with a coupling; `can_couple`,
+     *   `early_rejection`: whether it couples a reaction or an advection to the diffusion, and whether an embedded method
+     *   may reject a step before the coupling;
+     * - `keep<coupled>`: the stages kept by the Chebyshev sweep, `keeps_f_un<is_embedded>`: whether \f$F(t^n, u^n)\f$ is kept after a
+     *   rejection, `n_storage<is_embedded, has_R, has_A>`: the number of slots of the work array;
+     * - `polynomial<poly_t>()`, `coefficients( poly, plan )`, `number_of_stages<has_R, has_A>( plan )`;
+     * - `close_diffusion` and, with a coupling, `couple`.
+     */
+    struct uncoupled_finish
+    {
+        static constexpr std::size_t n_grafted_stages = 0;
+        static constexpr bool can_couple              = false;
+        static constexpr bool early_rejection         = false;
+
+        template <bool coupled>
+        using keep = keep_stages<>;
+
+        template <bool is_embedded>
+        static constexpr bool keeps_f_un = false;
+
+        /**
+         * @brief default family of polynomials
+         */
+        template <typename poly_t>
+        static poly_t
+        polynomial()
+        {
+            return poly_t();
+        }
+
+        /**
+         * @brief \f$\alpha = 1\f$
+         */
+        template <typename poly_t>
+        static unit_step_coefficients<typename poly_t::value_t>
+        coefficients( poly_t const&, typename poly_t::plan_t const& )
+        {
+            return {};
+        }
+
+        /**
+         * @brief number of stages of a step: \f$s\f$
+         *
+         * @param plan plan of the step
+         */
+        template <bool has_R, bool has_A, typename plan_t>
+        static std::size_t
+        number_of_stages( plan_t const& plan )
+        {
+            return plan.s;
+        }
+    };
+
+    /**
      * @brief no finishing procedure: \f$u^{n+1} = u^{(s)}\f$ (RKC, RKL)
      *
      * There is no embedded error estimate.
      */
-    struct no_finish
+    struct no_finish : uncoupled_finish
     {
-        static constexpr std::size_t ell = 0;
-        using keep                       = keep_stages<>;
-
-        template <bool is_embedded>
+        template <bool is_embedded, bool has_R = false, bool has_A = false>
         static constexpr std::size_t n_storage = 0;
 
         /**
@@ -43,100 +108,21 @@ namespace ponio::runge_kutta::stabilized
          *
          * @param sweep result of the Chebyshev sweep
          */
-        template <bool is_embedded, typename problem_t, typename poly_t, typename plan_t, typename sweep_t, typename value_t, typename state_t, typename array_t>
+        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename array_t>
         diffusion_result<state_t>
-        close_diffusion( problem_t&, poly_t const&, plan_t const&, sweep_t& sweep, value_t, value_t, state_t&, array_t& ) const
+        close_diffusion( problem_t&,
+            poly_t const&,
+            typename poly_t::plan_t const&,
+            coefficients_t const&,
+            sweep_t& sweep,
+            value_t,
+            value_t,
+            state_t&,
+            array_t& ) const
         {
             static_assert( !is_embedded, "Runge-Kutta-Chebyshev and Runge-Kutta-Legendre methods have no embedded error estimate" );
 
             return { sweep.u_n, sweep.u_n, 0 };
-        }
-    };
-
-    /**
-     * @brief two-stage finishing procedure of ROCK2
-     *
-     * With \f$\sigma\f$ and \f$\tau\f$ of the tabulated degree (`fp1`, and `fp2` \f$= -\sigma(1-\tau/\sigma^2)\f$):
-     * \f[
-     *   u^{\star(s-1)} = u^{(s-2)} + \sigma\Delta t F(u^{(s-2)}),\quad
-     *   err_D = \sigma\left(1-\frac{\tau}{\sigma^2}\right)\Delta t\left(F(u^{\star(s-1)}) - F(u^{(s-2)})\right),\quad
-     *   u^{\star(s)} = u^{\star(s-1)} + \sigma\Delta t F(u^{\star(s-1)}) - err_D
-     * \f]
-     */
-    struct rock2_finish
-    {
-        static constexpr std::size_t ell = 0;
-        using keep                       = keep_stages<>;
-
-        template <bool is_embedded>
-        static constexpr std::size_t n_storage = 4;
-
-        /**
-         * @brief computes \f$u^{\star(s)}\f$ and \f$err_D\f$
-         *
-         * @param f     operator \f$F\f$
-         * @param plan  plan of the step
-         * @param sweep result of the Chebyshev sweep, \f$u^{(s-2)}\f$ in slot 1
-         * @param dt    time step
-         * @param U     work array
-         */
-        template <bool is_embedded, typename problem_t, typename poly_t, typename plan_t, typename sweep_t, typename value_t, typename state_t, typename array_t>
-        diffusion_result<state_t>
-        close_diffusion( problem_t& f, poly_t const&, plan_t const& plan, sweep_t& sweep, value_t, value_t dt, state_t&, array_t& U ) const
-        {
-            using rock_coeff = typename poly_t::rock_coeff;
-
-            // U worker references:
-            // | index | variables  | mathematic representation              |
-            // |-------|------------|----------------------------------------|
-            // | 1     | u_sm2      | $u^{(s-2)}$ last stage of the sweep    |
-            // | 1     | us_s       | $u^{\star(s)}$ estimation of $u^{n+1}$ |
-            // | 3     | fe_tmp     | $F(u^{(s-2)})$                         |
-            // | 3     | err_D      | $err_D$ (embedded)                     |
-            // | 0     | us_sm1     | $u^{\star(s-1)}$                       |
-            // | 2     | fe_tmp_bis | $F(u^{\star(s-1)})$                    |
-
-            auto& u_sm2      = sweep.u_n;
-            auto& us_sm1     = U[0];
-            auto& fe_tmp_bis = U[2];
-            auto& fe_tmp     = U[3];
-
-            value_t const t_sm2     = sweep.t_n;
-            value_t const delta_t_1 = dt * rock_coeff::fp1[plan.deg_index - 1]; // \sigma \Delta t
-            value_t const delta_t_2 = dt * rock_coeff::fp2[plan.deg_index - 1]; // -\sigma (1 - \tau/\sigma^2) \Delta t
-
-            // u^{\star(s-1)} = u^{(s-2)} + \sigma \Delta t F( u^{(s-2)} )
-            f( t_sm2, u_sm2, fe_tmp );
-            us_sm1 = u_sm2 + delta_t_1 * fe_tmp;
-
-            f( t_sm2 + delta_t_1, us_sm1, fe_tmp_bis );
-
-            if constexpr ( is_embedded )
-            {
-                // err_D goes to a slot that holds an output of F: the error norm runs over the whole storage of the state, which
-                // includes the ghost cells of a samurai field, and only the outputs of F have the right ones
-                // err_D = \sigma (1 - \tau/\sigma^2) \Delta t ( F( u^{\star(s-1)} ) - F( u^{(s-2)} ) )
-                auto& err_D = fe_tmp;
-                err_D       = -delta_t_2 * ( fe_tmp_bis - fe_tmp );
-
-                // U[1] is free: u^{(s-2)} is no longer needed
-                // u^{\star(s)} = u^{\star(s-1)} + \sigma \Delta t F( u^{\star(s-1)} ) - err_D
-                auto& us_s = u_sm2;
-                us_s       = us_sm1 + delta_t_1 * fe_tmp_bis - err_D;
-
-                return { us_s, err_D, 2 };
-            }
-            else // ! is_embedded
-            {
-                // U[1] is free: u^{(s-2)} is no longer needed
-                // u^{\star(s)} = u^{\star(s-1)} + \sigma \Delta t F( u^{\star(s-1)} ) - err_D
-                // with
-                // err_D = \sigma (1 - \tau/\sigma^2) \Delta t ( F( u^{\star(s-1)} ) - F( u^{(s-2)} ) )
-                auto& us_s = u_sm2;
-                us_s       = us_sm1 + ( delta_t_1 + delta_t_2 ) * fe_tmp_bis - delta_t_2 * fe_tmp;
-
-                return { us_s, us_s, 2 };
-            }
         }
     };
 
@@ -146,12 +132,9 @@ namespace ponio::runge_kutta::stabilized
      * A 4-stage explicit Runge-Kutta method of tableau \f$(a_{ij}, b_i)\f$ (`fpa`, `fpb`) applied from \f$u^{(s-4)}\f$; the embedded
      * error estimate uses the weights `fpbe` and one more evaluation of \f$F\f$ at \f$u^{n+1}\f$.
      */
-    struct rock4_finish
+    struct rock4_finish : uncoupled_finish
     {
-        static constexpr std::size_t ell = 0;
-        using keep                       = keep_stages<>;
-
-        template <bool is_embedded>
+        template <bool is_embedded, bool has_R = false, bool has_A = false>
         static constexpr std::size_t n_storage = is_embedded ? 7 : 6;
 
         /**
@@ -164,9 +147,17 @@ namespace ponio::runge_kutta::stabilized
          * @param dt    time step
          * @param U     work array
          */
-        template <bool is_embedded, typename problem_t, typename poly_t, typename plan_t, typename sweep_t, typename value_t, typename state_t, typename array_t>
+        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename array_t>
         diffusion_result<state_t>
-        close_diffusion( problem_t& f, poly_t const&, plan_t const& plan, sweep_t& sweep, value_t tn, value_t dt, state_t&, array_t& U ) const
+        close_diffusion( problem_t& f,
+            poly_t const&,
+            typename poly_t::plan_t const& plan,
+            coefficients_t const&,
+            sweep_t& sweep,
+            value_t tn,
+            value_t dt,
+            state_t&,
+            array_t& U ) const
         {
             using rock_coeff = typename poly_t::rock_coeff;
 
