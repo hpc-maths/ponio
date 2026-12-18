@@ -9,6 +9,7 @@
 #include "expressions.hxx"            // IWYU pragma: keep
 #include "iteration_info.hxx"         // IWYU pragma: keep
 #include "linear_algebra.hxx"         // IWYU pragma: keep
+#include "multirate.hxx"              // IWYU pragma: keep
 #include "newton.hxx"                 // IWYU pragma: keep
 #include "observer.hxx"               // IWYU pragma: keep
 #include "pirock.hxx"                 // IWYU pragma: keep

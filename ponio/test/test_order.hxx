@@ -5,6 +5,7 @@
 #pragma once
 
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -330,6 +331,32 @@ TEST_CASE( "order::pirock_D" )
     // clang-format on
 
     test_order<class_method::D_method>::on<pirock_methods>();
+}
+
+TEST_CASE( "order::multirate" )
+{
+    // mROCK2 (order 2) and mRKC (order 1) on a stiff linear split problem, \lambda = -1e4, \zeta = -1, with the general dimensioning
+    double const lambda = -1e4;
+    double const zeta   = -1.;
+
+    auto check = [&]( auto const& method, std::size_t order )
+    {
+        double computed_order;
+        double computed_cst;
+
+        // use std::tie because of a bug in clang++-15
+        std::tie( computed_order, computed_cst ) = multirate_method::check_order( method, lambda, zeta );
+
+        INFO( "test order of ", std::remove_cvref_t<decltype( method )>::id );
+        INFO( "theoretical order: ", order );
+        INFO( "computed order   : ", computed_order );
+        INFO( "computed error constant: ", computed_cst );
+
+        CHECK( computed_order == doctest::Approx( static_cast<double>( order ) ).epsilon( 0.05 ) );
+    };
+
+    check( ponio::runge_kutta::mrock::mrock2( -lambda, -zeta ), 2 );
+    check( ponio::runge_kutta::chebyshev::mrkc( -lambda, -zeta ), 1 );
 }
 
 TEST_CASE( "order::splitting[odd]" )
