@@ -11,6 +11,7 @@
 #include "linear_algebra.hxx"         // IWYU pragma: keep
 #include "newton.hxx"                 // IWYU pragma: keep
 #include "observer.hxx"               // IWYU pragma: keep
+#include "pirock.hxx"                 // IWYU pragma: keep
 #include "problem.hxx"                // IWYU pragma: keep
 #include "rock.hxx"                   // IWYU pragma: keep
 #include "solver.hxx"                 // IWYU pragma: keep
