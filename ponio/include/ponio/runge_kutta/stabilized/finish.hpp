@@ -90,10 +90,9 @@ namespace ponio::runge_kutta::stabilized
             // | index | variables  | mathematic representation              |
             // |-------|------------|----------------------------------------|
             // | 1     | u_sm2      | $u^{(s-2)}$ last stage of the sweep    |
-            // | 1     | us_s       | $u^{\star(s)}$ (fixed time step)       |
-            // | 1     | err_D      | $err_D$ (embedded)                     |
+            // | 1     | us_s       | $u^{\star(s)}$ estimation of $u^{n+1}$ |
             // | 3     | fe_tmp     | $F(u^{(s-2)})$                         |
-            // | 3     | us_s       | $u^{\star(s)}$ (embedded)              |
+            // | 3     | err_D      | $err_D$ (embedded)                     |
             // | 0     | us_sm1     | $u^{\star(s-1)}$                       |
             // | 2     | fe_tmp_bis | $F(u^{\star(s-1)})$                    |
 
@@ -114,14 +113,15 @@ namespace ponio::runge_kutta::stabilized
 
             if constexpr ( is_embedded )
             {
-                // U[1] is free: u^{(s-2)} is no longer needed
+                // err_D goes to a slot that holds an output of F: the error norm runs over the whole storage of the state, which
+                // includes the ghost cells of a samurai field, and only the outputs of F have the right ones
                 // err_D = \sigma (1 - \tau/\sigma^2) \Delta t ( F( u^{\star(s-1)} ) - F( u^{(s-2)} ) )
-                auto& err_D = u_sm2;
+                auto& err_D = fe_tmp;
                 err_D       = -delta_t_2 * ( fe_tmp_bis - fe_tmp );
 
-                // U[3] is free: F( u^{(s-2)} ) is no longer needed
+                // U[1] is free: u^{(s-2)} is no longer needed
                 // u^{\star(s)} = u^{\star(s-1)} + \sigma \Delta t F( u^{\star(s-1)} ) - err_D
-                auto& us_s = fe_tmp;
+                auto& us_s = u_sm2;
                 us_s       = us_sm1 + delta_t_1 * fe_tmp_bis - err_D;
 
                 return { us_s, err_D, 2 };
@@ -180,7 +180,7 @@ namespace ponio::runge_kutta::stabilized
             // | 3     | k_2       | second slope                        |
             // | 4     | k_3       | third slope                         |
             // | 5     | k_4       | fourth slope                        |
-            // | 1     | err       | embedded error estimate             |
+            // | 5     | err       | embedded error estimate             |
             // | 6     | k_5       | $F(u^{n+1})$ (embedded)             |
 
             auto& u_sm4 = sweep.u_n;
@@ -239,9 +239,11 @@ namespace ponio::runge_kutta::stabilized
                 auto& k_5 = U[6];
                 f( tn + dt, unp1, k_5 );
 
-                // err = \Delta t ( \hat{b}_1 k_1 + \hat{b}_2 k_2 + \hat{b}_3 k_3 + \hat{b}_4 k_4 + \hat{b}_5 k_5 ), with \hat{b}_i = b^e_i
-                // - b_i U[1] is free: u^{(s-4)} is no longer needed
-                auto& err = u_sm4;
+                // err goes to the slot of k_4, an output of F (see rock2_finish)
+                // err = \Delta t ( \hat{b}_1 k_1 + \hat{b}_2 k_2 + \hat{b}_3 k_3 + \hat{b}_4 k_4 + \hat{b}_5 k_5 )
+                // with
+                // \hat{b}_i = b^e_i - b_i
+                auto& err = k_4;
                 err       = bh_1 * k_1 + bh_2 * k_2 + bh_3 * k_3 + bh_4 * k_4 + bh_5 * k_5;
 
                 return { unp1, err, 5 };
