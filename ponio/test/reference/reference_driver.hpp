@@ -100,11 +100,7 @@ namespace ponio_reference
         else
         {
             std::valarray<double> values( static_cast<std::size_t>( u.size() ) );
-            std::size_t i = 0;
-            for ( auto const& x : u )
-            {
-                values[i++] = static_cast<double>( x );
-            }
+            std::copy( std::begin( u ), std::end( u ), std::begin( values ) );
             return values;
         }
     }
