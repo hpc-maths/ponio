@@ -9,6 +9,7 @@
 #include <cstddef>
 
 #include "sweep.hpp"
+#include "workspace.hpp"
 
 namespace ponio::runge_kutta::stabilized
 {
@@ -44,7 +45,9 @@ namespace ponio::runge_kutta::stabilized
      *   `early_rejection`: whether it couples a reaction or an advection to the diffusion, and whether an embedded method
      *   may reject a step before the coupling;
      * - `keep<coupled>`: the stages kept by the Chebyshev sweep, `keeps_f_un<is_embedded>`: whether \f$F(t^n, u^n)\f$ is kept after a
-     *   rejection, `n_storage<is_embedded, has_R, has_A>`: the number of slots of the work array;
+     *   rejection;
+     * - `close_storage<is_embedded>`: the number of slots of the work view of `close_diffusion`, and with a coupling
+     *   `couple_storage<has_R, has_A>`: the number of slots of the work view of `couple`;
      * - `polynomial<poly_t>()`, `coefficients( poly, plan )`, `number_of_stages<has_R, has_A>( plan )`;
      * - `close_diffusion` and, with a coupling, `couple`.
      */
@@ -100,15 +103,15 @@ namespace ponio::runge_kutta::stabilized
      */
     struct no_finish : uncoupled_finish
     {
-        template <bool is_embedded, bool has_R = false, bool has_A = false>
-        static constexpr std::size_t n_storage = 0;
+        template <bool is_embedded>
+        static constexpr std::size_t close_storage = 0;
 
         /**
          * @brief returns the last stage of the sweep
          *
          * @param sweep result of the Chebyshev sweep
          */
-        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename array_t>
+        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename view_t>
         diffusion_result<state_t>
         close_diffusion( problem_t&,
             poly_t const&,
@@ -118,7 +121,7 @@ namespace ponio::runge_kutta::stabilized
             value_t,
             value_t,
             state_t&,
-            array_t& ) const
+            view_t const& ) const
         {
             static_assert( !is_embedded, "Runge-Kutta-Chebyshev and Runge-Kutta-Legendre methods have no embedded error estimate" );
 
@@ -134,20 +137,25 @@ namespace ponio::runge_kutta::stabilized
      */
     struct rock4_finish : uncoupled_finish
     {
-        template <bool is_embedded, bool has_R = false, bool has_A = false>
-        static constexpr std::size_t n_storage = is_embedded ? 7 : 6;
+        /**
+         * @brief number of slots of the work view of `close_diffusion`: four slopes, a stage, and \f$F(u^{n+1})\f$ when embedded
+         *
+         * @tparam is_embedded true for an embedded method
+         */
+        template <bool is_embedded>
+        static constexpr std::size_t close_storage = is_embedded ? 6 : 5;
 
         /**
          * @brief computes \f$u^{n+1}\f$ and the embedded error estimate
          *
          * @param f     operator \f$F\f$
          * @param plan  plan of the step
-         * @param sweep result of the Chebyshev sweep, \f$u^{(s-4)}\f$ in slot 1
+         * @param sweep result of the Chebyshev sweep, \f$u^{(s-4)}\f$
          * @param tn    current time
          * @param dt    time step
-         * @param U     work array
+         * @param U     work view of `close_storage<is_embedded>` slots
          */
-        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename array_t>
+        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename view_t>
         diffusion_result<state_t>
         close_diffusion( problem_t& f,
             poly_t const&,
@@ -157,29 +165,29 @@ namespace ponio::runge_kutta::stabilized
             value_t tn,
             value_t dt,
             state_t&,
-            array_t& U ) const
+            view_t const& U ) const
         {
             using rock_coeff = typename poly_t::rock_coeff;
 
-            // U worker references:
-            // | index | variables | mathematic representation           |
+            // work view slots:
+            // | slot  | variables | mathematic representation           |
             // |-------|-----------|-------------------------------------|
-            // | 1     | u_sm4     | $u^{(s-4)}$ last stage of the sweep |
+            // | sweep | u_sm4     | $u^{(s-4)}$ last stage of the sweep |
             // | 0     | k_1       | $F(u^{(s-4)})$                      |
-            // | 2     | v         | current stage of the finishing      |
-            // | 2     | unp1      | estimation of $u^{n+1}$             |
-            // | 3     | k_2       | second slope                        |
-            // | 4     | k_3       | third slope                         |
-            // | 5     | k_4       | fourth slope                        |
-            // | 5     | err       | embedded error estimate             |
-            // | 6     | k_5       | $F(u^{n+1})$ (embedded)             |
+            // | 1     | v         | current stage of the finishing      |
+            // | 1     | unp1      | estimation of $u^{n+1}$             |
+            // | 2     | k_2       | second slope                        |
+            // | 3     | k_3       | third slope                         |
+            // | 4     | k_4       | fourth slope                        |
+            // | 4     | err       | embedded error estimate             |
+            // | 5     | k_5       | $F(u^{n+1})$ (embedded)             |
 
             auto& u_sm4 = sweep.u_n;
-            auto& k_1   = U[0];
-            auto& v     = U[2];
-            auto& k_2   = U[3];
-            auto& k_3   = U[4];
-            auto& k_4   = U[5];
+            auto& k_1   = slot<0>( U );
+            auto& v     = slot<1>( U );
+            auto& k_2   = slot<2>( U );
+            auto& k_3   = slot<3>( U );
+            auto& k_4   = slot<4>( U );
 
             auto const& fpa = rock_coeff::fpa[plan.deg_index - 1];
             auto const& fpb = rock_coeff::fpb[plan.deg_index - 1];
@@ -227,7 +235,7 @@ namespace ponio::runge_kutta::stabilized
                 value_t const bh_5 = dt * fpbe[4];
 
                 // k_5 = F( u^{n+1} )
-                auto& k_5 = U[6];
+                auto& k_5 = slot<5>( U );
                 f( tn + dt, unp1, k_5 );
 
                 // err goes to the slot of k_4, an output of F (see rock2_finish)

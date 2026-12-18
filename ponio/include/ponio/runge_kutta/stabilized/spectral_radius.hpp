@@ -11,6 +11,7 @@
 #include <limits>
 #include <numeric>
 #include <ranges>
+#include <type_traits>
 #include <utility>
 
 #include "../../detail.hpp"
@@ -54,6 +55,8 @@ namespace ponio::runge_kutta::stabilized
          */
         struct power_method
         {
+            static constexpr std::size_t storage = 3; ///< slots of the work view: \f$F(u^n)\f$, \f$F(z)\f$ and \f$z\f$
+
             /**
              * @brief implementation of power method
              *
@@ -64,7 +67,7 @@ namespace ponio::runge_kutta::stabilized
              * @param tn         current time where estimate spectral radius
              * @param un         current state where estimate spectral radius
              * @param dt         current time step (unused in power method)
-             * @param du_work    temporary array with work values
+             * @param du_work    work view of `storage` slots
              * @return value_t   estimation of spectral radius
              */
             template <typename problem_t, typename value_t, typename state_t, typename array_work_t>
@@ -73,6 +76,13 @@ namespace ponio::runge_kutta::stabilized
             {
                 value_t eigmax  = 0.;
                 value_t eigmaxo = 0.;
+
+                // work view slots:
+                // | slot | variables | mathematic representation |
+                // |------|-----------|---------------------------|
+                // | 0    | fn        | $F(u^n)$                  |
+                // | 1    | fz        | $F(z)$                    |
+                // | 2    | z         | perturbed state $z$       |
 
                 auto& fn = du_work[0];
                 auto& fz = du_work[1];
@@ -151,5 +161,20 @@ namespace ponio::runge_kutta::stabilized
     } // namespace detail
 
     using detail::power_method; // NOLINT(misc-unused-using-decls): default estimator of every stabilized method
+
+    /**
+     * @brief number of slots of the work view given to a spectral radius estimator
+     *
+     * An estimator is called as `eig_computer( f, tn, un, dt, U )`, where `U` is a view (`work_view`) of `eig_computer_t::storage`
+     * slots, or of 3 slots if the estimator does not declare its need, as the power method of ROCK.
+     *
+     * @tparam eig_computer_t type of computer of spectral radius
+     */
+    template <typename eig_computer_t>
+    inline constexpr std::size_t eig_storage = 3;
+
+    template <typename eig_computer_t>
+        requires requires { std::size_t{ std::remove_cvref_t<eig_computer_t>::storage }; }
+    inline constexpr std::size_t eig_storage<eig_computer_t> = std::remove_cvref_t<eig_computer_t>::storage;
 
 } // namespace ponio::runge_kutta::stabilized

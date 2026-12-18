@@ -21,6 +21,7 @@
 #include "problem.hpp"
 #include "reaction_solver.hpp"
 #include "sweep.hpp"
+#include "workspace.hpp"
 
 // NOLINTEND(misc-include-cleaner)
 
@@ -258,10 +259,10 @@ namespace ponio::runge_kutta::stabilized
     };
 
     /**
-     * @brief slots of the work array used by the coupling of PIROCK
+     * @brief slots of the work view of the coupling of PIROCK
      *
-     * The slots 0 to 4 are those of the Chebyshev sweep and of `close_diffusion`: \f$K\f$ in 1, \f$u_D\f$ in 4, the others free. The
-     * operators that are present add their slots after 5.
+     * \f$K\f$ and \f$u_D\f$ stay in the view of the Chebyshev sweep, before this view. The four slots of the coupling come first, then
+     * those of the operators that are present, then those of the reaction solver (`reaction_solver_storage`).
      *
      * @tparam has_R   true with a reaction
      * @tparam has_A   true with an advection
@@ -271,23 +272,25 @@ namespace ponio::runge_kutta::stabilized
     struct pirock_coupling_layout
     {
         static constexpr std::size_t u_s   = 0;
-        static constexpr std::size_t K     = 1;
-        static constexpr std::size_t f_D_1 = 2;
-        static constexpr std::size_t u_3   = 3;
-        static constexpr std::size_t u_D   = 4;
-        static constexpr std::size_t f_D_3 = 5;
+        static constexpr std::size_t f_D_1 = 1;
+        static constexpr std::size_t u_3   = 2;
+        static constexpr std::size_t f_D_3 = 3;
 
-        static constexpr std::size_t f_R_1 = 6;
-        static constexpr std::size_t f_R_2 = 7;
-        static constexpr std::size_t f_A_1 = has_R ? 8 : 6;
+        static constexpr std::size_t f_R_1 = 4;
+        static constexpr std::size_t f_R_2 = 5;
+        static constexpr std::size_t f_A_1 = has_R ? 6 : 4;
         static constexpr std::size_t f_A_4 = f_A_1 + 1;
         static constexpr std::size_t f_A_5 = f_A_1 + 2;
 
-        // without Shampine's trick the filter is the identity, which writes nothing: both names alias F_D(u^{(s+3)})
-        static constexpr std::size_t filtered = filters ? 6 + ( has_R ? 2 : 0 ) + ( has_A ? 3 : 0 ) : f_D_3;
-        static constexpr std::size_t u_tmp    = filters ? filtered + 1 : f_D_3;
+        // slots of the reaction solver: the temporary and the result of Shampine's filter
+        static constexpr std::size_t reaction_solver   = 4 + ( has_R ? 2 : 0 ) + ( has_A ? 3 : 0 );
+        static constexpr std::size_t n_reaction_solver = reaction_solver_storage<filters>;
 
-        static constexpr std::size_t size = 6 + ( has_R ? 2 : 0 ) + ( has_A ? 3 : 0 ) + ( filters ? 2 : 0 );
+        // without Shampine's trick the filter is the identity, which writes nothing: both names alias F_D(u^{(s+3)})
+        static constexpr std::size_t filtered = filters ? reaction_solver : f_D_3;
+        static constexpr std::size_t u_tmp    = filters ? reaction_solver + 1 : f_D_3;
+
+        static constexpr std::size_t size = reaction_solver + n_reaction_solver;
     };
 
     /**
@@ -354,17 +357,21 @@ namespace ponio::runge_kutta::stabilized
         static constexpr bool keeps_f_un = is_embedded && ( ell > 0 );
 
         /**
-         * @brief number of slots of the work array
+         * @brief number of slots of the work view of `close_diffusion`: \f$u^{\star(s-1)}\f$ and two outputs of \f$F_D\f$
          *
          * @tparam is_embedded true for an embedded method
-         * @tparam has_R       true if the problem can have a reaction
-         * @tparam has_A       true if the problem can have an advection
          */
-        template <bool is_embedded, bool has_R = false, bool has_A = false>
-        static constexpr std::size_t n_storage = ( ( can_couple && ( has_R || has_A ) )
-                                                         ? pirock_coupling_layout<has_R, has_A, shampine_trick_enable && has_R>::size
-                                                         : 4 )
-                                               + ( keeps_f_un<is_embedded> ? 1 : 0 );
+        template <bool is_embedded>
+        static constexpr std::size_t close_storage = 3;
+
+        /**
+         * @brief number of slots of the work view of `couple` (see `pirock_coupling_layout`)
+         *
+         * @tparam has_R true if the problem can have a reaction
+         * @tparam has_A true if the problem can have an advection
+         */
+        template <bool has_R, bool has_A>
+        static constexpr std::size_t couple_storage = pirock_coupling_layout<has_R, has_A, shampine_trick_enable && has_R>::size;
 
         /**
          * @brief family of polynomials with the stability constant and the smallest number of stages of the method
@@ -477,9 +484,9 @@ namespace ponio::runge_kutta::stabilized
          * @param c     coefficients of the step
          * @param sweep result of the Chebyshev sweep
          * @param dt    time step
-         * @param U     work array
+         * @param U     work view of `close_storage<is_embedded>` slots
          */
-        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename array_t>
+        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename view_t>
         diffusion_result<state_t>
         close_diffusion( problem_t& f,
             poly_t const&,
@@ -489,26 +496,26 @@ namespace ponio::runge_kutta::stabilized
             value_t,
             value_t dt,
             state_t&,
-            array_t& U ) const
+            view_t const& U ) const
         {
-            // U worker references:
-            // | index | variables  | mathematic representation                                    |
-            // |-------|------------|--------------------------------------------------------------|
-            // | 1     | u_sm2      | $u^{(s-2)}$, last stage of the sweep (without coupling)      |
-            // | 4     | u_sm2      | $u^{(s-2)}$, kept stage of the sweep (with coupling)         |
-            // | 1, 4  | us_s       | $u^{\star(s)} = u_D$, in the slot of $u^{(s-2)}$             |
-            // | 3     | fe_tmp     | $F_D(u^{(s-2)})$                                             |
-            // | 3     | err_D      | $err_D$ (embedded)                                           |
-            // | 0     | us_sm1     | $u^{\star(s-1)}$                                             |
-            // | 2     | fe_tmp_bis | $F_D(u^{\star(s-1)})$                                        |
+            // work view slots:
+            // | slot  | variables  | mathematic representation                               |
+            // |-------|------------|---------------------------------------------------------|
+            // | sweep | u_sm2      | $u^{(s-2)}$, last stage of the sweep (without coupling) |
+            // | sweep | u_sm2      | $u^{(s-2)}$, kept stage of the sweep (with coupling)    |
+            // | sweep | us_s       | $u^{\star(s)} = u_D$, in the slot of $u^{(s-2)}$        |
+            // | 0     | us_sm1     | $u^{\star(s-1)}$                                        |
+            // | 1     | fe_tmp_bis | $F_D(u^{\star(s-1)})$                                   |
+            // | 2     | fe_tmp     | $F_D(u^{(s-2)})$                                        |
+            // | 2     | err_D      | $err_D$ (embedded)                                      |
             //
-            // > with coupling, the slot 1 keeps K = u^{(s-2+\ell)}
+            // > with coupling, the last stage of the sweep keeps K = u^{(s-2+\ell)}
 
             auto& u_sm2 = [&]() -> state_t&
             {
                 if constexpr ( coupled )
                 {
-                    return U[sweep_storage<poly_t::uses_u0>];
+                    return slot<0>( sweep.u_kept );
                 }
                 else // ! coupled
                 {
@@ -527,9 +534,9 @@ namespace ponio::runge_kutta::stabilized
                 }
             }();
 
-            auto& us_sm1     = U[0];
-            auto& fe_tmp_bis = U[2];
-            auto& fe_tmp     = U[3];
+            auto& us_sm1     = slot<0>( U );
+            auto& fe_tmp_bis = slot<1>( U );
+            auto& fe_tmp     = slot<2>( U );
 
             value_t const delta_t_1 = c.sigma_a * dt; // \sigma_\alpha \Delta t
             value_t const delta_t_2 = c.err_a * dt;   // \sigma_\alpha (1 - \tau_\alpha/\sigma_\alpha^2) \Delta t
@@ -629,11 +636,11 @@ namespace ponio::runge_kutta::stabilized
          * @tparam is_embedded true for an embedded method
          * @param pb         stabilized problem, with a reaction or an advection
          * @param c          coefficients of the step
-         * @param sweep      result of the Chebyshev sweep, \f$K\f$ in slot 1
-         * @param d          result of `close_diffusion`, \f$u_D\f$ in slot 4
+         * @param sweep      result of the Chebyshev sweep, \f$K\f$ as its last stage
+         * @param d          result of `close_diffusion`, \f$u_D\f$ in the slot of the kept stage \f$u^{(s-2)}\f$
          * @param tn         current time
          * @param dt         time step
-         * @param U          work array
+         * @param U          work view of `couple_storage<has_R, has_A>` slots
          * @param unp1       \f$u^{n+1}\f$
          * @param evals      counters of evaluations of the operators
          * @param err        errors of the step: \f$E_R\f$ and \f$E_A\f$ are set (embedded)
@@ -645,7 +652,7 @@ namespace ponio::runge_kutta::stabilized
             typename sweep_t,
             typename value_t,
             typename state_t,
-            typename array_t,
+            typename view_t,
             typename errors_t,
             typename norm_t>
         void
@@ -655,7 +662,7 @@ namespace ponio::runge_kutta::stabilized
             diffusion_result<state_t> const& d,
             value_t tn,
             value_t dt,
-            array_t& U,
+            view_t const& U,
             state_t& unp1,
             ::ponio::evaluation_counts& evals,
             errors_t& err,
@@ -669,41 +676,46 @@ namespace ponio::runge_kutta::stabilized
 
             using layout_t = pirock_coupling_layout<has_R, has_A, shampine_trick_enable && has_R>;
 
-            // U worker references:
-            // | index    | variables | mathematic representation                                    |
-            // |----------|-----------|--------------------------------------------------------------|
-            // | 0        | u_sp1     | $u^{(s+1)}$ (with reaction)                                  |
-            // | 0        | u_sp2     | $u^{(s+2)}$ (with reaction)                                  |
-            // | 0        | u_sp4     | $u^{(s+4)}$ (with advection)                                 |
-            // | 0        | u_sp5     | $u^{(s+5)}$ (with advection)                                 |
-            // | 0        | err_A     | $err_A$ (embedded, with advection)                           |
-            // | 1        | K         | $K = u^{(s-2+\ell)}$, also $u^{(s+1)}$ without reaction      |
-            // | 2        | f_D_1     | $F_D(u^{(s+1)})$                                             |
-            // | 2        | err_R     | $err_R$ (embedded, with reaction and Shampine's trick)       |
-            // | 3        | c_2       | right-hand side of $u^{(s+2)}$ (with reaction)               |
-            // | 3        | u_sp3     | $u^{(s+3)}$                                                  |
-            // | 3        | rhs_R     | $\Delta t/6 (F_R(u^{(s+2)}) - F_R(u^{(s+1)}))$ (embedded)    |
-            // | 4        | u_D       | $u_D$ from `close_diffusion`                                 |
-            // | 5        | f_D_u     | $F_D(u^{(s+3)}) - F_D(u^{(s+1)})$                            |
-            // | R        | f_R_1     | $F_R(u^{(s+1)})$, last value of the reaction solver          |
-            // | R        | f_R_2     | $F_R(u^{(s+2)})$, last value of the reaction solver          |
-            // | A        | f_A_1     | $F_A(u^{(s+1)})$                                             |
-            // | A        | f_A_4     | $F_A(u^{(s+4)})$                                             |
-            // | A        | f_A_5     | $F_A(u^{(s+5)})$                                             |
-            // | Shampine | filtered  | filtered $F_A(u^{(s+4)})$, then filtered $F_D$ difference    |
-            // | Shampine | u_tmp     | temporary state of Shampine's trick                          |
+            // work view slots:
+            // | slot     | variables | mathematic representation                                 |
+            // |----------|-----------|-----------------------------------------------------------|
+            // | sweep    | K         | $K = u^{(s-2+\ell)}$, also $u^{(s+1)}$ without reaction   |
+            // | sweep    | u_D       | $u_D$ from `close_diffusion`                              |
+            // | 0        | u_sp1     | $u^{(s+1)}$ (with reaction)                               |
+            // | 0        | u_sp2     | $u^{(s+2)}$ (with reaction)                               |
+            // | 0        | u_sp4     | $u^{(s+4)}$ (with advection)                              |
+            // | 0        | u_sp5     | $u^{(s+5)}$ (with advection)                              |
+            // | 0        | err_A     | $err_A$ (embedded, with advection)                        |
+            // | 1        | f_D_1     | $F_D(u^{(s+1)})$                                          |
+            // | 1        | err_R     | $err_R$ (embedded, with reaction and Shampine's trick)    |
+            // | 2        | c_2       | right-hand side of $u^{(s+2)}$ (with reaction)            |
+            // | 2        | u_sp3     | $u^{(s+3)}$                                               |
+            // | 2        | rhs_R     | $\Delta t/6 (F_R(u^{(s+2)}) - F_R(u^{(s+1)}))$ (embedded) |
+            // | 3        | f_D_u     | $F_D(u^{(s+3)}) - F_D(u^{(s+1)})$                         |
+            // | R        | f_R_1     | $F_R(u^{(s+1)})$, last value of the reaction solver       |
+            // | R        | f_R_2     | $F_R(u^{(s+2)})$, last value of the reaction solver       |
+            // | A        | f_A_1     | $F_A(u^{(s+1)})$                                          |
+            // | A        | f_A_4     | $F_A(u^{(s+4)})$                                          |
+            // | A        | f_A_5     | $F_A(u^{(s+5)})$                                          |
+            // | Shampine | filtered  | filtered $F_A(u^{(s+4)})$, then filtered $F_D$ difference |
+            // | Shampine | u_tmp     | temporary state of Shampine's trick                       |
             //
-            // > the slots R, A and Shampine follow the slot 5, for the operators that are present
+            // > the slots R, A and Shampine follow the slot 3, for the operators that are present; the slots Shampine are those of the
+            // > reaction solver
 
-            auto& u_s   = U[layout_t::u_s];
+            static_assert( view_t::size >= layout_t::size, "The work view of the coupling is too small" );
+            check_disjoint<typename view_t::template sub_view<0, layout_t::reaction_solver>,
+                typename view_t::template sub_view<layout_t::reaction_solver, layout_t::n_reaction_solver>>();
+
             auto& K     = sweep.u_n;
-            auto& f_D_1 = U[layout_t::f_D_1];
-            auto& u_3   = U[layout_t::u_3];
             auto& u_D   = d.u_D;
-            auto& f_D_3 = U[layout_t::f_D_3];
+            auto& u_s   = slot<layout_t::u_s>( U );
+            auto& f_D_1 = slot<layout_t::f_D_1>( U );
+            auto& u_3   = slot<layout_t::u_3>( U );
+            auto& f_D_3 = slot<layout_t::f_D_3>( U );
 
-            auto& filtered = U[layout_t::filtered];
-            auto& u_tmp    = U[layout_t::u_tmp];
+            auto& filtered = slot<layout_t::filtered>( U );
+            auto& u_tmp    = slot<layout_t::u_tmp>( U );
 
             value_t const gamma = 1. - 0.5 * std::numbers::sqrt2;
             value_t const beta  = c.beta;
@@ -737,7 +749,7 @@ namespace ponio::runge_kutta::stabilized
 
             if constexpr ( has_R )
             {
-                auto& f_R_1 = U[layout_t::f_R_1];
+                auto& f_R_1 = slot<layout_t::f_R_1>( U );
 
                 rs.template solve<1>( pb.reaction, a, tn, K, u_sp1, f_R_1, evals.reaction );
             }
@@ -746,15 +758,15 @@ namespace ponio::runge_kutta::stabilized
 
             if constexpr ( has_A )
             {
-                auto& f_A_1 = U[layout_t::f_A_1];
+                auto& f_A_1 = slot<layout_t::f_A_1>( U );
 
                 f_A( tn, u_sp1, f_A_1 );
             }
 
             if constexpr ( has_R )
             {
-                auto& f_R_1 = U[layout_t::f_R_1];
-                auto& f_R_2 = U[layout_t::f_R_2];
+                auto& f_R_1 = slot<layout_t::f_R_1>( U );
+                auto& f_R_2 = slot<layout_t::f_R_2>( U );
 
                 // u^{(s+2)} = c_2 + \gamma \Delta t F_R( t^n + (1-\gamma) \Delta t, u^{(s+2)} )
                 // with
@@ -762,7 +774,7 @@ namespace ponio::runge_kutta::stabilized
                 auto& c_2 = u_3;
                 if constexpr ( has_A )
                 {
-                    auto& f_A_1 = U[layout_t::f_A_1];
+                    auto& f_A_1 = slot<layout_t::f_A_1>( U );
 
                     c_2 = K + beta * dt * f_D_1 + dt * f_A_1 + ( 1. - 2. * gamma ) * dt * f_R_1;
                 }
@@ -781,29 +793,29 @@ namespace ponio::runge_kutta::stabilized
             auto& u_sp3 = u_3;
             if constexpr ( has_R && has_A )
             {
-                auto& f_R_1 = U[layout_t::f_R_1];
-                auto& f_A_1 = U[layout_t::f_A_1];
+                auto& f_R_1 = slot<layout_t::f_R_1>( U );
+                auto& f_A_1 = slot<layout_t::f_A_1>( U );
 
                 u_sp3 = K + ( 1. - 2. * gamma ) * dt * f_A_1 + ( 1. - gamma ) * dt * f_R_1;
             }
             else if constexpr ( has_A ) // ! has_R
             {
-                auto& f_A_1 = U[layout_t::f_A_1];
+                auto& f_A_1 = slot<layout_t::f_A_1>( U );
 
                 u_sp3 = K + ( 1. - 2. * gamma ) * dt * f_A_1;
             }
             else // ! has_A
             {
-                auto& f_R_1 = U[layout_t::f_R_1];
+                auto& f_R_1 = slot<layout_t::f_R_1>( U );
 
                 u_sp3 = K + ( 1. - gamma ) * dt * f_R_1;
             }
 
             if constexpr ( has_A )
             {
-                auto& f_A_1 = U[layout_t::f_A_1];
-                auto& f_A_4 = U[layout_t::f_A_4];
-                auto& f_A_5 = U[layout_t::f_A_5];
+                auto& f_A_1 = slot<layout_t::f_A_1>( U );
+                auto& f_A_4 = slot<layout_t::f_A_4>( U );
+                auto& f_A_5 = slot<layout_t::f_A_5>( U );
 
                 // u^{(s+2)} is no longer needed: only its evaluation is
                 // u^{(s+4)} = K + \Delta t/3 F_A( u^{(s+1)} )
@@ -820,8 +832,8 @@ namespace ponio::runge_kutta::stabilized
                 auto& u_sp5 = u_s;
                 if constexpr ( has_R )
                 {
-                    auto& f_R_1 = U[layout_t::f_R_1];
-                    auto& f_R_2 = U[layout_t::f_R_2];
+                    auto& f_R_1 = slot<layout_t::f_R_1>( U );
+                    auto& f_R_2 = slot<layout_t::f_R_2>( U );
 
                     u_sp5 = K + 2. / 3. * beta * dt * f_D_1 + 2. / 3. * dt * f_A_4_filtered + ( 2. / 3. - gamma ) * dt * f_R_1
                           + 2. / 3. * gamma * dt * f_R_2;
@@ -847,33 +859,33 @@ namespace ponio::runge_kutta::stabilized
             //           + \Delta t/(2-4\gamma) \tilde{\delta}_D + 3\Delta t/4 F_A( u^{(s+5)} )
             if constexpr ( has_R && has_A )
             {
-                auto& f_R_1 = U[layout_t::f_R_1];
-                auto& f_R_2 = U[layout_t::f_R_2];
-                auto& f_A_1 = U[layout_t::f_A_1];
-                auto& f_A_5 = U[layout_t::f_A_5];
+                auto& f_R_1 = slot<layout_t::f_R_1>( U );
+                auto& f_R_2 = slot<layout_t::f_R_2>( U );
+                auto& f_A_1 = slot<layout_t::f_A_1>( U );
+                auto& f_A_5 = slot<layout_t::f_A_5>( U );
 
                 unp1 = u_D + 0.5 * dt * f_R_1 + 0.25 * dt * f_A_1 + 0.5 * dt * f_R_2 + dt / ( 2. - 4. * gamma ) * f_D_u_filtered
                      + 0.75 * dt * f_A_5;
             }
             else if constexpr ( has_A ) // ! has_R
             {
-                auto& f_A_1 = U[layout_t::f_A_1];
-                auto& f_A_5 = U[layout_t::f_A_5];
+                auto& f_A_1 = slot<layout_t::f_A_1>( U );
+                auto& f_A_5 = slot<layout_t::f_A_5>( U );
 
                 unp1 = u_D + 0.25 * dt * f_A_1 + dt / ( 2. - 4. * gamma ) * f_D_u_filtered + 0.75 * dt * f_A_5;
             }
             else // ! has_A
             {
-                auto& f_R_1 = U[layout_t::f_R_1];
-                auto& f_R_2 = U[layout_t::f_R_2];
+                auto& f_R_1 = slot<layout_t::f_R_1>( U );
+                auto& f_R_2 = slot<layout_t::f_R_2>( U );
 
                 unp1 = u_D + 0.5 * dt * f_R_1 + 0.5 * dt * f_R_2 + dt / ( 2. - 4. * gamma ) * f_D_u_filtered;
             }
 
             if constexpr ( is_embedded && has_R )
             {
-                auto& f_R_1 = U[layout_t::f_R_1];
-                auto& f_R_2 = U[layout_t::f_R_2];
+                auto& f_R_1 = slot<layout_t::f_R_1>( U );
+                auto& f_R_2 = slot<layout_t::f_R_2>( U );
 
                 // u^{(s+3)} and F_D( u^{(s+1)} ) are no longer needed
                 // err_R = (I - \gamma \Delta t J_R)^{-1} \Delta t/6 ( F_R( u^{(s+2)} ) - F_R( u^{(s+1)} ) )
@@ -887,9 +899,9 @@ namespace ponio::runge_kutta::stabilized
 
             if constexpr ( is_embedded && has_A )
             {
-                auto& f_A_1 = U[layout_t::f_A_1];
-                auto& f_A_4 = U[layout_t::f_A_4];
-                auto& f_A_5 = U[layout_t::f_A_5];
+                auto& f_A_1 = slot<layout_t::f_A_1>( U );
+                auto& f_A_4 = slot<layout_t::f_A_4>( U );
+                auto& f_A_5 = slot<layout_t::f_A_5>( U );
 
                 // u^{(s+5)} is no longer needed
                 // err_A = \Delta t ( -0.15 F_A( u^{(s+1)} ) + 0.3 F_A( u^{(s+4)} ) - 0.15 F_A( u^{(s+5)} ) )

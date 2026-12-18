@@ -26,11 +26,53 @@
 #include "spectral_radius.hpp"
 #include "stage_policy.hpp"
 #include "sweep.hpp"
+#include "workspace.hpp"
 
 // NOLINTEND(misc-include-cleaner)
 
 namespace ponio::runge_kutta::stabilized
 {
+    /**
+     * @brief number of slots of the work array used by the bricks of a step of a stabilized method, without \f$F(t^n, u^n)\f$ kept
+     * after a rejection
+     *
+     * The bricks take their slots from the start of the work array, phase after phase:
+     *
+     * | phase              | slots                                                                             |
+     * |--------------------|-----------------------------------------------------------------------------------|
+     * | 1. dimensioning    | spectral radius estimator: `eig_storage<eig_computer_t>`                          |
+     * | 2. Chebyshev sweep | `sweep_storage`, \f$u^{(n)}\f$ and the kept stages first (`sweep_result_storage`) |
+     * | 3a. closing        | the results of the sweep, then `finish_t::close_storage`                          |
+     * | 3c. coupling       | the results of the sweep (\f$K\f$, \f$u_D\f$), then `finish_t::couple_storage`    |
+     *
+     * \f$F(t^n, u^n)\f$ kept after a rejection is in the last slot, after all of them.
+     *
+     * @tparam poly_t         family of polynomials
+     * @tparam finish_t       finishing procedure
+     * @tparam eig_computer_t type of computer of spectral radius
+     * @tparam is_embedded    true for an embedded method
+     * @tparam has_R          true if the problem has a reaction
+     * @tparam has_A          true if the problem has an advection
+     */
+    template <typename poly_t, typename finish_t, typename eig_computer_t, bool is_embedded, bool has_R, bool has_A>
+    constexpr std::size_t
+    workspace_size()
+    {
+        constexpr bool coupled       = finish_t::can_couple && ( has_R || has_A );
+        constexpr std::size_t n_kept = finish_t::template keep<coupled>::size;
+
+        std::size_t size = std::max( { eig_storage<eig_computer_t>,
+            sweep_storage<poly_t::uses_u0, n_kept>,
+            sweep_result_storage<n_kept> + finish_t::template close_storage<is_embedded> } );
+
+        if constexpr ( coupled )
+        {
+            size = std::max( size, sweep_result_storage<n_kept> + finish_t::template couple_storage<has_R, has_A> );
+        }
+
+        return size;
+    }
+
     /**
      * @class stabilized_rk
      * @brief stabilized explicit Runge-Kutta method: a polynomial family, a finishing procedure, a controller
@@ -80,11 +122,13 @@ namespace ponio::runge_kutta::stabilized
         static constexpr bool may_have_reaction  = roles_capacity<roles_t>::reaction;
         static constexpr bool may_have_advection = roles_capacity<roles_t>::advection;
         static constexpr bool may_couple         = finish_t::can_couple && ( may_have_reaction || may_have_advection );
-        // 3 slots at least for the power method; F(t^n, u^n) kept after a rejection is in the last slot
-        static constexpr std::size_t N_storage = std::max( { sweep_storage<poly_t::uses_u0, finish_t::template keep<may_couple>::size>,
-            finish_t::template n_storage<is_embedded, may_have_reaction, may_have_advection>,
-            std::size_t{ 3 } } );
-        static constexpr std::size_t order     = poly_t::order;
+        static constexpr std::size_t order       = poly_t::order;
+        // F(t^n, u^n) kept after a rejection, in the last slot of the work array
+        static constexpr bool keeps_f_un = finish_t::template keeps_f_un<is_embedded>;
+        // slots of the bricks of a step (see workspace_size), then F(t^n, u^n) kept after a rejection
+        static constexpr std::size_t
+            N_bricks = workspace_size<poly_t, finish_t, eig_computer_t, is_embedded, may_have_reaction, may_have_advection>();
+        static constexpr std::size_t N_storage = N_bricks + ( keeps_f_un ? 1 : 0 );
         // a finishing procedure may name the method (PIROCK), otherwise the family does
         static constexpr std::string_view id = []()
         {
@@ -99,6 +143,13 @@ namespace ponio::runge_kutta::stabilized
         }();
 
         static_assert( !is_embedded || step_controller<controller_t, value_t>, "An embedded method needs a step controller" );
+
+        /**
+         * @brief type of the view on \f$F(t^n, u^n)\f$ kept after a rejection: the last slot of the work array (no slot if it is not
+         * kept)
+         */
+        template <typename array_t>
+        using f_un_view_t = work_view<N_storage - 1, ( keeps_f_un ? 1 : 0 ), array_t>;
 
         iteration_info<stabilized_rk> _info;
 
@@ -190,6 +241,19 @@ namespace ponio::runge_kutta::stabilized
 
             auto& f_D = spb.diffusion;
 
+            using keep_t                   = typename finish_t::template keep<coupled>;
+            constexpr std::size_t n_kept   = keep_t::size;
+            constexpr std::size_t n_result = sweep_result_storage<n_kept>;
+
+            static_assert( workspace_size<poly_t, finish_t, eig_computer_t, is_embedded, has_R, has_A>() + ( keeps_f_un ? 1 : 0 ) <= N_storage,
+                "The work array is too small" );
+
+            // views of the bricks on the work array (see workspace_size), built where they are used
+            using f_un_t   = f_un_view_t<array_ki_t>;
+            using sweep_t  = work_view<0, sweep_storage<poly_t::uses_u0, n_kept>, array_ki_t>;
+            using result_t = typename sweep_t::template sub_view<0, n_result>; // u^{(n)} and the kept stages, that outlive the sweep
+            using close_t  = work_view<n_result, finish_t::template close_storage<is_embedded>, array_ki_t>;
+
             _info.reset_eval();
 
             // 1. dimensioning: plan of the step, may reduce dt
@@ -202,30 +266,33 @@ namespace ponio::runge_kutta::stabilized
             // 2. Chebyshev sweep: u^{(1)}, ..., u^{(d)}, up to K = u^{(d+\ell)} with a coupling, with the step \alpha \Delta t
             std::size_t const n_stages = plan.degree + ( coupled ? finish_t::n_grafted_stages : 0 );
             value_t const h            = coeffs.alpha * dt;
-            using keep_t               = typename finish_t::template keep<coupled>;
+
+            check_disjoint<sweep_t, f_un_t>();
 
             auto sweep = [&]()
             {
-                if constexpr ( finish_t::template keeps_f_un<is_embedded> )
+                if constexpr ( keeps_f_un )
                 {
-                    // a rejected attempt leaves (t^n, u^n) unchanged: F_D( t^n, u^n ) of the previous attempt is still in the last slot
-                    auto& f_D_un = U[N_storage - 1];
+                    // a rejected attempt leaves (t^n, u^n) unchanged: F_D( t^n, u^n ) of the previous attempt is still in its slot
+                    auto& f_D_un = slot<0>( f_un_t{ U } );
                     if ( !history.previous_rejected )
                     {
                         ++_info.evals.diffusion;
                         f_D( tn, un, f_D_un );
                     }
 
-                    return chebyshev_sweep_from( f_D, poly, plan, n_stages, tn, h, un, f_D_un, U, keep_t() );
+                    return chebyshev_sweep_from( f_D, poly, plan, n_stages, tn, h, un, f_D_un, sweep_t{ U }, keep_t() );
                 }
-                else // ! finish_t::template keeps_f_un<is_embedded>
+                else // ! keeps_f_un
                 {
-                    return chebyshev_sweep( f_D, poly, plan, n_stages, tn, h, un, U, keep_t() );
+                    return chebyshev_sweep( f_D, poly, plan, n_stages, tn, h, un, sweep_t{ U }, keep_t() );
                 }
             }();
 
+            check_disjoint<result_t, close_t, f_un_t>();
+
             // 3a. closing of the diffusion: u_D and err_D
-            auto diffusion = finish.template close_diffusion<is_embedded, coupled>( f_D, poly, plan, coeffs, sweep, tn, dt, un, U );
+            auto diffusion = finish.template close_diffusion<is_embedded, coupled>( f_D, poly, plan, coeffs, sweep, tn, dt, un, close_t{ U } );
 
             _info.evals.diffusion += sweep.n_eval + diffusion.n_eval;
             _info.number_of_eval = _info.evals.total();
@@ -269,7 +336,10 @@ namespace ponio::runge_kutta::stabilized
                 // 3c. coupling with the reaction and the advection: u^{n+1}, E_R and E_A
                 if constexpr ( coupled )
                 {
-                    finish.template couple<is_embedded>( spb, coeffs, sweep, diffusion, tn, dt, U, unp1, _info.evals, err, norm_of );
+                    using couple_t = work_view<n_result, finish_t::template couple_storage<has_R, has_A>, array_ki_t>;
+                    check_disjoint<result_t, couple_t, f_un_t>();
+
+                    finish.template couple<is_embedded>( spb, coeffs, sweep, diffusion, tn, dt, couple_t{ U }, unp1, _info.evals, err, norm_of );
                     _info.number_of_eval = _info.evals.total();
                 }
 
@@ -309,8 +379,11 @@ namespace ponio::runge_kutta::stabilized
                         return static_cast<value_t>( 0. );
                     };
 
+                    using couple_t = work_view<n_result, finish_t::template couple_storage<has_R, has_A>, array_ki_t>;
+                    check_disjoint<result_t, couple_t, f_un_t>();
+
                     // 3c. coupling with the reaction and the advection: u^{n+1}
-                    finish.template couple<is_embedded>( spb, coeffs, sweep, diffusion, tn, dt, U, unp1, _info.evals, err, no_norm );
+                    finish.template couple<is_embedded>( spb, coeffs, sweep, diffusion, tn, dt, couple_t{ U }, unp1, _info.evals, err, no_norm );
                     _info.number_of_eval = _info.evals.total();
                 }
                 else // ! coupled
@@ -327,11 +400,12 @@ namespace ponio::runge_kutta::stabilized
          *
          * With `fixed_stages`, the estimator is not called and \f$\Delta t\f$ is not reduced.
          *
-         * @param f  operator \f$F\f$
-         * @param tn current time
-         * @param un current state
-         * @param dt current time step, reduced if the family cannot stabilize it
-         * @param U  work array
+         * @param f      operator \f$F\f$
+         * @param tn     current time
+         * @param un     current state
+         * @param dt     current time step, reduced if the family cannot stabilize it
+         * @param U      work array: the estimator works in a view of `eig_storage<eig_computer_t>` slots, which does not hold
+         *               \f$F(t^n, u^n)\f$ kept after a rejection
          */
         template <typename problem_t, typename state_t, typename array_ki_t>
         std::pair<plan_t, std::size_t>
@@ -350,7 +424,12 @@ namespace ponio::runge_kutta::stabilized
                     f( t, u, du );
                 };
 
-                value_t const rho = eig_computer( f_counter, tn, un, dt, U );
+                using eig_t = work_view<0, eig_storage<eig_computer_t>, array_ki_t>;
+                check_disjoint<eig_t, f_un_view_t<array_ki_t>>();
+
+                // an estimator takes its work slots by reference
+                eig_t U_eig{ U };
+                value_t const rho = eig_computer( f_counter, tn, un, dt, U_eig );
                 return { poly.plan( rho, dt ), n_eval };
             }
         }

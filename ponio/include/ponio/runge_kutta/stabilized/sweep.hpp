@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "polynomial.hpp"
+#include "workspace.hpp"
 
 namespace ponio::runge_kutta::stabilized
 {
@@ -30,7 +31,8 @@ namespace ponio::runge_kutta::stabilized
     };
 
     /**
-     * @brief number of slots of the work array used by `chebyshev_sweep`
+     * @brief number of slots of the work view of `chebyshev_sweep`: \f$u^{(j)}\f$, \f$u^{(j-1)}\f$, \f$u^{(j-2)}\f$, an output of
+     * \f$F\f$, the kept stages, and \f$F(u^{(0)})\f$ for a family with \f$u^{(0)}\f$ term
      *
      * @tparam uses_u0 true if the family has terms in \f$u^{(0)}\f$ and \f$F(u^{(0)})\f$
      * @tparam n_kept  number of kept stages
@@ -39,18 +41,32 @@ namespace ponio::runge_kutta::stabilized
     inline constexpr std::size_t sweep_storage = ( uses_u0 ? 5 : 4 ) + n_kept;
 
     /**
+     * @brief number of slots of the work view of `chebyshev_sweep` that hold its results after it: \f$u^{(n)}\f$ in the slot 0, then
+     * the kept stages
+     *
+     * They are the first slots of the view, so that the bricks that follow the sweep take the slots after them.
+     *
+     * @tparam n_kept number of kept stages
+     */
+    template <std::size_t n_kept = 0>
+    inline constexpr std::size_t sweep_result_storage = 1 + n_kept;
+
+    /**
      * @brief result of a Chebyshev sweep
      *
-     * @tparam state_t type of state
-     * @tparam value_t type of time
-     * @tparam n_kept  number of kept stages
+     * @tparam state_t     type of state
+     * @tparam value_t     type of time
+     * @tparam kept_view_t type of the view on the kept stages
      */
-    template <typename state_t, typename value_t, std::size_t n_kept>
+    template <typename state_t, typename value_t, typename kept_view_t>
     struct sweep_result
     {
-        state_t& u_n;                       ///< last stage \f$u^{(n)}\f$ (slot 1 of the work array)
+        static constexpr std::size_t n_kept = kept_view_t::size;
+
+        state_t& u_n;                       ///< last stage \f$u^{(n)}\f$ (slot 0 of the view of the sweep)
         value_t t_n;                        ///< time \f$t^n + c_n h\f$ of the last stage
-        std::array<value_t, n_kept> t_kept; ///< times of the kept stages, stored in the slots `sweep_storage<uses_u0>` and above
+        kept_view_t u_kept;                 ///< kept stages, the slot \f$i\f$ holds \f$u^{(d+o_i)}\f$
+        std::array<value_t, n_kept> t_kept; ///< times of the kept stages
         std::size_t n_eval;                 ///< number of evaluations of \f$F\f$
     };
 
@@ -65,14 +81,13 @@ namespace ponio::runge_kutta::stabilized
      * memory per stage and is about 25 % slower on large states (`bench_stabilized`).
      *
      * \f$F(u^{(0)})\f$ is given by the caller, which may keep it from a previous attempt of the same step (PIROCK after a rejection,
-     * PR #107). It must not be stored in the slots 0 to 3 of the work array (0 to 4 for a family with \f$u^{(0)}\f$ term), nor in a
-     * slot of a kept stage.
+     * PR #107). It must not be stored in the view of the sweep.
      *
      * @tparam poly_t    family of polynomials
      * @tparam problem_t type of operator \f$F\f$
      * @tparam value_t   type of time
      * @tparam state_t   type of state
-     * @tparam array_t   type of the work array
+     * @tparam view_t    type of the view of the sweep on the work array, of `sweep_storage<poly_t::uses_u0, sizeof...( offsets )>` slots
      * @tparam offsets   offsets of the kept stages
      * @param f        operator \f$F\f$
      * @param poly     family of polynomials
@@ -82,11 +97,11 @@ namespace ponio::runge_kutta::stabilized
      * @param h        step of the recurrence (\f$\Delta t\f$, or \f$\alpha\Delta t\f$ in PIROCK)
      * @param u0       current state \f$u^{(0)} = u^n\f$
      * @param f_u0     \f$F(t^n, u^{(0)})\f$
-     * @param U        work array
-     * @return sweep_result reference to \f$u^{(n)}\f$, its time, the times of the kept stages, number of evaluations (\f$n-1\f$)
+     * @param U        view of the sweep on the work array
+     * @return sweep_result reference to \f$u^{(n)}\f$, its time, the kept stages and their times, number of evaluations (\f$n-1\f$)
      */
-    template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename array_t, std::size_t... offsets>
-    sweep_result<state_t, value_t, sizeof...( offsets )>
+    template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename view_t, std::size_t... offsets>
+    auto
     chebyshev_sweep_from( problem_t& f,
         poly_t const& poly,
         typename poly_t::plan_t const& plan,
@@ -95,13 +110,16 @@ namespace ponio::runge_kutta::stabilized
         value_t h,
         state_t& u0,
         state_t const& f_u0,
-        array_t& U,
+        view_t const& U,
         keep_stages<offsets...> = {} )
     {
-        using keep_t                  = keep_stages<offsets...>;
-        constexpr std::size_t n_kept  = keep_t::size;
-        constexpr std::size_t kept_at = sweep_storage<poly_t::uses_u0>;
+        using keep_t                 = keep_stages<offsets...>;
+        constexpr std::size_t n_kept = keep_t::size;
 
+        static_assert( view_t::size >= sweep_storage<poly_t::uses_u0, n_kept>, "The view of the Chebyshev sweep is too small" );
+
+        // the kept stages follow u^{(n)} in the view
+        using kept_view_t = typename view_t::template sub_view<1, n_kept>;
         std::array<value_t, n_kept> t_kept{};
 
         // copies u^{(j)} if j is a kept stage
@@ -113,8 +131,8 @@ namespace ponio::runge_kutta::stabilized
                 {
                     if ( j == plan.degree + keep_t::offset_list[i] )
                     {
-                        U[kept_at + i] = u_j_;
-                        t_kept[i]      = t_j_;
+                        kept_view_t{ U.storage }[i] = u_j_;
+                        t_kept[i]                   = t_j_;
                     }
                 }
             }
@@ -124,19 +142,19 @@ namespace ponio::runge_kutta::stabilized
 
         if constexpr ( !poly_t::uses_u0 )
         {
-            // U worker references:
-            // | index | variables   | mathematic representation                     |
-            // |-------|-------------|-----------------------------------------------|
-            // | 0     | u_j         | $u^{(j)}$ current stage                       |
-            // | 1     | u_jm1       | $u^{(j-1)}$ previous stage; $u^{(n)}$ at last |
-            // | 2     | u_jm2       | $u^{(j-2)}$ previous stage                    |
-            // | 3     | fe_tmp      | temporary output of $F$                       |
-            // | 4+i   | kept stages | $u^{(d+o_i)}$, $d$ degree of the plan         |
+            // work view slots:
+            // | slot     | variables   | mathematic representation                     |
+            // |----------|-------------|-----------------------------------------------|
+            // | 0        | u_jm1       | $u^{(j-1)}$ previous stage; $u^{(n)}$ at last |
+            // | 1+i      | kept stages | $u^{(d+o_i)}$, $d$ degree of the plan         |
+            // | 1+n_kept | u_j         | $u^{(j)}$ current stage                       |
+            // | 2+n_kept | u_jm2       | $u^{(j-2)}$ previous stage                    |
+            // | 3+n_kept | fe_tmp      | temporary output of $F$                       |
 
-            auto& u_j    = U[0];
-            auto& u_jm1  = U[1];
-            auto& u_jm2  = U[2];
-            auto& fe_tmp = U[3];
+            auto& u_jm1  = slot<0>( U );
+            auto& u_j    = slot<1 + n_kept>( U );
+            auto& u_jm2  = slot<2 + n_kept>( U );
+            auto& fe_tmp = slot<3 + n_kept>( U );
 
             // u^{(1)} = u^{(0)} + \tilde{\mu}_1 h F( u^{(0)} )
             auto const coeffs_1 = recurrence.next();
@@ -165,25 +183,25 @@ namespace ponio::runge_kutta::stabilized
             }
 
             // u_jm1 -> u^{(n)}
-            return { u_jm1, t_jm1, t_kept, n_stages - 1 };
+            return sweep_result<state_t, value_t, kept_view_t>{ u_jm1, t_jm1, kept_view_t{ U.storage }, t_kept, n_stages - 1 };
         }
         else // poly_t::uses_u0
         {
-            // U worker references:
-            // | index | variables   | mathematic representation                     |
-            // |-------|-------------|-----------------------------------------------|
-            // | 0     | u_j         | $u^{(j)}$ current stage                       |
-            // | 1     | u_jm1       | $u^{(j-1)}$ previous stage; $u^{(n)}$ at last |
-            // | 2     | u_jm2       | $u^{(j-2)}$ previous stage                    |
-            // | 3     | fe_tmp      | temporary output of $F$                       |
-            // | 5+i   | kept stages | $u^{(d+o_i)}$, $d$ degree of the plan         |
+            // work view slots:
+            // | slot     | variables   | mathematic representation                     |
+            // |----------|-------------|-----------------------------------------------|
+            // | 0        | u_jm1       | $u^{(j-1)}$ previous stage; $u^{(n)}$ at last |
+            // | 1+i      | kept stages | $u^{(d+o_i)}$, $d$ degree of the plan         |
+            // | 1+n_kept | u_j         | $u^{(j)}$ current stage                       |
+            // | 2+n_kept | u_jm2       | $u^{(j-2)}$ previous stage                    |
+            // | 3+n_kept | fe_tmp      | temporary output of $F$                       |
             //
-            // > F(u^{(0)}) is given by the caller (slot 4 when it is computed by `chebyshev_sweep`)
+            // > F(u^{(0)}) is given by the caller (slot 4+n_kept when it is computed by `chebyshev_sweep`)
 
-            auto& u_j    = U[0];
-            auto& u_jm1  = U[1];
-            auto& u_jm2  = U[2];
-            auto& fe_tmp = U[3];
+            auto& u_jm1  = slot<0>( U );
+            auto& u_j    = slot<1 + n_kept>( U );
+            auto& u_jm2  = slot<2 + n_kept>( U );
+            auto& fe_tmp = slot<3 + n_kept>( U );
             auto& fe_0   = f_u0;
 
             value_t const one = static_cast<value_t>( 1. );
@@ -220,7 +238,7 @@ namespace ponio::runge_kutta::stabilized
             }
 
             // u_jm1 -> u^{(n)}
-            return { u_jm1, t_jm1, t_kept, n_stages - 1 };
+            return sweep_result<state_t, value_t, kept_view_t>{ u_jm1, t_jm1, kept_view_t{ U.storage }, t_kept, n_stages - 1 };
         }
     }
 
@@ -228,14 +246,14 @@ namespace ponio::runge_kutta::stabilized
      * @brief Chebyshev sweep: computes \f$F(u^{(0)})\f$, then the stages \f$u^{(1)}, \dots, u^{(n)}\f$ of a stabilized polynomial
      * family (see `chebyshev_sweep_from`)
      *
-     * \f$F(u^{(0)})\f$ is stored in the slot 3 of the work array for a family without \f$u^{(0)}\f$ term (it is only needed by the
-     * first stage), in the slot 4 otherwise.
+     * \f$F(u^{(0)})\f$ is stored in the slot of `fe_tmp` for a family without \f$u^{(0)}\f$ term (it is only needed by the first stage),
+     * in the last slot of the view otherwise.
      *
      * @tparam poly_t    family of polynomials
      * @tparam problem_t type of operator \f$F\f$
      * @tparam value_t   type of time
      * @tparam state_t   type of state
-     * @tparam array_t   type of the work array
+     * @tparam view_t    type of the view of the sweep on the work array, of `sweep_storage<poly_t::uses_u0, sizeof...( offsets )>` slots
      * @tparam offsets   offsets of the kept stages
      * @param f        operator \f$F\f$
      * @param poly     family of polynomials
@@ -244,12 +262,12 @@ namespace ponio::runge_kutta::stabilized
      * @param tn       current time \f$t^n\f$
      * @param h        step of the recurrence (\f$\Delta t\f$, or \f$\alpha\Delta t\f$ in PIROCK)
      * @param u0       current state \f$u^{(0)} = u^n\f$
-     * @param U        work array
+     * @param U        view of the sweep on the work array
      * @param keep     stages to keep
-     * @return sweep_result reference to \f$u^{(n)}\f$, its time, the times of the kept stages, number of evaluations (\f$n\f$)
+     * @return sweep_result reference to \f$u^{(n)}\f$, its time, the kept stages and their times, number of evaluations (\f$n\f$)
      */
-    template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename array_t, std::size_t... offsets>
-    sweep_result<state_t, value_t, sizeof...( offsets )>
+    template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename view_t, std::size_t... offsets>
+    auto
     chebyshev_sweep( problem_t& f,
         poly_t const& poly,
         typename poly_t::plan_t const& plan,
@@ -257,11 +275,13 @@ namespace ponio::runge_kutta::stabilized
         value_t tn,
         value_t h,
         state_t& u0,
-        array_t& U,
+        view_t const& U,
         keep_stages<offsets...> keep = {} )
     {
+        constexpr std::size_t n_kept = sizeof...( offsets );
+
         // F( u^{(0)} ) in fe_tmp, or in fe_0 for a family with u^{(0)} term
-        auto& f_u0 = U[poly_t::uses_u0 ? 4 : 3];
+        auto& f_u0 = slot < poly_t::uses_u0 ? 4 + n_kept : 3 + n_kept > ( U );
         f( tn, u0, f_u0 );
 
         auto sweep = chebyshev_sweep_from( f, poly, plan, n_stages, tn, h, u0, f_u0, U, keep );

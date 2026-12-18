@@ -598,6 +598,17 @@ namespace ponio::runge_kutta::stabilized
     using reaction_solver_t = typename detail::reaction_solver_for<std::remove_cvref_t<reaction_t>, shampine_t, value_t, state_t>::type;
 
     /**
+     * @brief number of slots of the work array that a reaction solver takes from the method: `tmp` and `out` of Shampine's filter
+     *
+     * The solver of a problem is only known at the first step, but it is chosen among the solvers above, which all need these two
+     * states with Shampine's trick and none without it (the filter is then the identity): the need is known from the trick alone.
+     *
+     * @tparam shampine_trick_enable true with Shampine's trick (and a reaction)
+     */
+    template <bool shampine_trick_enable>
+    inline constexpr std::size_t reaction_solver_storage = shampine_trick_enable ? 2 : 0;
+
+    /**
      * @brief holder of the reaction solver of a method, built at the first step
      *
      * The type of the reaction solver depends on the problem, which a method only knows at its first step: the solver is built
