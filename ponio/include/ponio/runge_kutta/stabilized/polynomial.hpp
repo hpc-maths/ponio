@@ -619,7 +619,7 @@ namespace ponio::runge_kutta::stabilized
          * @param dt  time step (unchanged)
          */
         plan_t
-        plan( value_t rho, value_t& dt ) const
+        plan( value_t rho, value_t const& dt ) const
         {
             value_t const z     = std::abs( dt ) * rho;
             value_t const beta  = static_cast<value_t>( 2. ) - static_cast<value_t>( 4. ) * eps / static_cast<value_t>( 3. );
@@ -766,7 +766,7 @@ namespace ponio::runge_kutta::stabilized
          * @param dt  time step (unchanged)
          */
         plan_t
-        plan( value_t rho, value_t& dt ) const
+        plan( value_t rho, value_t const& dt ) const
         {
             value_t const z  = std::abs( dt ) * rho;
             auto const guess = static_cast<std::size_t>(
@@ -805,8 +805,8 @@ namespace ponio::runge_kutta::stabilized
                 value_t const w1   = plan.w1;
 
                 stage_coefficients<value_t> coefficients_j{};
-                cheb_t t_j  = cheb_t::one( w0 );
-                value_t b_j = zero;
+                cheb_t t_j = cheb_t::one( w0 );
+                value_t b_j;
 
                 if ( j == 1 )
                 {
@@ -896,7 +896,7 @@ namespace ponio::runge_kutta::stabilized
          * @param dt  time step (unchanged)
          */
         plan_t
-        plan( value_t rho, value_t& dt ) const
+        plan( value_t rho, value_t const& dt ) const
         {
             value_t const z  = std::abs( dt ) * rho;
             auto const guess = static_cast<std::size_t>(
@@ -1009,7 +1009,7 @@ namespace ponio::runge_kutta::stabilized
          * @param dt  time step (unchanged)
          */
         plan_t
-        plan( value_t rho, value_t& dt ) const
+        plan( value_t rho, value_t const& dt ) const
         {
             value_t const z  = std::abs( dt ) * rho;
             auto const guess = static_cast<std::size_t>(

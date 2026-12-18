@@ -126,7 +126,6 @@ namespace ponio::runge_kutta::stabilized
             // | 3     | fe_tmp      | temporary output of $F$                       |
             // | 4+i   | kept stages | $u^{(d+o_i)}$, $d$ degree of the plan         |
 
-            auto& u_j    = U[0];
             auto& u_jm1  = U[1];
             auto& u_jm2  = U[2];
             auto& fe_tmp = U[3];
@@ -149,7 +148,8 @@ namespace ponio::runge_kutta::stabilized
                 // u^{(j)} = \tilde{\mu}_j h F( u^{(j-1)} ) + \mu_j u^{(j-1)} + \nu_j u^{(j-2)}, with \mu_j + \nu_j = 1
                 f( t_jm1, u_jm1, fe_tmp );
 
-                u_j = coeffs_j.mu_t * h * fe_tmp + coeffs_j.mu * u_jm1 + coeffs_j.nu * u_jm2;
+                auto& u_j = U[0];
+                u_j       = coeffs_j.mu_t * h * fe_tmp + coeffs_j.mu * u_jm1 + coeffs_j.nu * u_jm2;
 
                 t_jm1 = tn + coeffs_j.c * h;
 
@@ -173,7 +173,6 @@ namespace ponio::runge_kutta::stabilized
             // | 4     | fe_0        | $F(u^{(0)})$                                  |
             // | 5+i   | kept stages | $u^{(d+o_i)}$, $d$ degree of the plan         |
 
-            auto& u_j    = U[0];
             auto& u_jm1  = U[1];
             auto& u_jm2  = U[2];
             auto& fe_tmp = U[3];
@@ -204,7 +203,8 @@ namespace ponio::runge_kutta::stabilized
                 // h F( u^{(0)} )
                 f( t_jm1, u_jm1, fe_tmp );
 
-                u_j = ( one - mu_j - nu_j ) * u0 + mu_j * u_jm1 + nu_j * u_jm2 + mu_t_j * h * fe_tmp + gamma_t_j * h * fe_0;
+                auto& u_j = U[0];
+                u_j       = ( one - mu_j - nu_j ) * u0 + mu_j * u_jm1 + nu_j * u_jm2 + mu_t_j * h * fe_tmp + gamma_t_j * h * fe_0;
 
                 t_jm1 = tn + coeffs_j.c * h;
 
