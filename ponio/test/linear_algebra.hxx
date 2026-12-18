@@ -226,11 +226,11 @@ TEST_CASE( "shampine_trick::eigen::copy" )
         {
             return 1.;
         };
-        auto method      = ponio::runge_kutta::pirock::pirock<1>( ponio::runge_kutta::pirock::beta_0<double>(), eig_computer, shampine_t() );
+        auto method = ponio::runge_kutta::pirock::pirock<1>( ponio::runge_kutta::pirock::beta_0<double>(), eig_computer, shampine_t() );
         auto method_copy = method;
 
-        CHECK( decltype( method )::shampine_trick_enable );
-        CHECK( decltype( method_copy )::shampine_trick_enable );
+        CHECK( decltype( method.finish )::shampine_trick_enable );
+        CHECK( decltype( method_copy.finish )::shampine_trick_enable );
     }
 }
 
