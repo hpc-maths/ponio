@@ -78,7 +78,7 @@ namespace stabilized_test
     /**
      * @brief \f$u^{(n)}\f$ of the Chebyshev sweep on \f$u' = zu\f$, \f$u^{(0)} = 1\f$, \f$h = 1\f$, that is \f$P_n(z)\f$
      */
-    template <typename poly_t, typename state_t, std::size_t... offsets>
+    template <typename poly_t, typename state_t, std::ptrdiff_t... offsets>
     auto
     sweep_value( poly_t const& poly, typename poly_t::plan_t const& plan, std::size_t n, state_t z, stab::keep_stages<offsets...> keep = {} )
     {

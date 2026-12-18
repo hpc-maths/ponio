@@ -19,15 +19,16 @@ namespace ponio::runge_kutta::stabilized
      * @brief stages of the Chebyshev sweep to keep, besides the last one
      *
      * An offset \f$o\f$ designates the stage \f$u^{(d+o)}\f$, where \f$d\f$ is the degree of the plan (\f$s-2\f$ for ROCK2): PIROCK
-     * keeps \f$u^{(s-2)}\f$ with `keep_stages<0>` and runs the sweep up to \f$u^{(s-2+\ell)}\f$.
+     * keeps \f$u^{(s-2)}\f$ with `keep_stages<0>` and runs the sweep up to \f$u^{(s-2+\ell)}\f$. An offset may be negative: the error
+     * estimate of RKC1 keeps \f$u^{(s-2)}\f$ and \f$u^{(s-1)}\f$ with `keep_stages<-2, -1>`, and \f$u^{(0)}\f$ is kept when \f$d+o = 0\f$.
      *
      * @tparam offsets offsets of the kept stages from the degree of the plan
      */
-    template <std::size_t... offsets>
+    template <std::ptrdiff_t... offsets>
     struct keep_stages
     {
-        static constexpr std::size_t size                          = sizeof...( offsets );
-        static constexpr std::array<std::size_t, size> offset_list = { offsets... };
+        static constexpr std::size_t size                             = sizeof...( offsets );
+        static constexpr std::array<std::ptrdiff_t, size> offset_list = { offsets... };
     };
 
     /**
@@ -100,7 +101,7 @@ namespace ponio::runge_kutta::stabilized
      * @param U        view of the sweep on the work array
      * @return sweep_result reference to \f$u^{(n)}\f$, its time, the kept stages and their times, number of evaluations (\f$n-1\f$)
      */
-    template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename view_t, std::size_t... offsets>
+    template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename view_t, std::ptrdiff_t... offsets>
     auto
     chebyshev_sweep_from( problem_t& f,
         poly_t const& poly,
@@ -129,7 +130,7 @@ namespace ponio::runge_kutta::stabilized
             {
                 for ( std::size_t i = 0; i < n_kept; ++i )
                 {
-                    if ( j == plan.degree + keep_t::offset_list[i] )
+                    if ( static_cast<std::ptrdiff_t>( j ) == static_cast<std::ptrdiff_t>( plan.degree ) + keep_t::offset_list[i] )
                     {
                         kept_view_t{ U.storage }[i] = u_j_;
                         t_kept[i]                   = t_j_;
@@ -139,6 +140,9 @@ namespace ponio::runge_kutta::stabilized
         };
 
         auto recurrence = poly.recurrence( plan );
+
+        // u^{(0)} may be a kept stage
+        capture( 0, u0, tn );
 
         if constexpr ( !poly_t::uses_u0 )
         {
@@ -266,7 +270,7 @@ namespace ponio::runge_kutta::stabilized
      * @param keep     stages to keep
      * @return sweep_result reference to \f$u^{(n)}\f$, its time, the kept stages and their times, number of evaluations (\f$n\f$)
      */
-    template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename view_t, std::size_t... offsets>
+    template <stabilized_polynomial poly_t, typename problem_t, typename value_t, typename state_t, typename view_t, std::ptrdiff_t... offsets>
     auto
     chebyshev_sweep( problem_t& f,
         poly_t const& poly,

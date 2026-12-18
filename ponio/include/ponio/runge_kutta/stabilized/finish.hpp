@@ -6,7 +6,9 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <stdexcept>
 
 #include "sweep.hpp"
 #include "workspace.hpp"
@@ -126,6 +128,120 @@ namespace ponio::runge_kutta::stabilized
             static_assert( !is_embedded, "Runge-Kutta-Chebyshev and Runge-Kutta-Legendre methods have no embedded error estimate" );
 
             return { sweep.u_n, sweep.u_n, 0 };
+        }
+    };
+
+    /**
+     * @brief no finishing procedure, \f$u^{n+1} = u^{(s)}\f$, with the embedded error estimate of a first order family from its last
+     * three stages (mRKC of PR #109, after the mRKC of Rosilho de Souza)
+     *
+     * With \f$c_j = P_j'(0)\f$ and \f$d_j = P_j''(0)\f$ (\f$c_0 = d_0 = 0\f$, \f$c_s = 1\f$), the estimate
+     * \f[
+     *   err = a_1 u^{(s-2)} + a_2 u^{(s-1)} + a_3 u^{(s)}
+     * \f]
+     * solves \f$\sum_i a_i = 0\f$, \f$\sum_i a_i c_i = 0\f$ and \f$\sum_i a_i d_i = d_s - 1\f$: on \f$u' = \lambda u\f$ it is the term
+     * \f$\frac{d_s - 1}{2}(\lambda\Delta t)^2u^n\f$ of the local error. It needs \f$s \geq 2\f$. The method without error estimate
+     * is `no_finish`, which does not keep \f$u^{(s-2)}\f$ and \f$u^{(s-1)}\f$.
+     */
+    struct rkc1_embedded_finish : uncoupled_finish
+    {
+        /**
+         * @brief stages kept by the Chebyshev sweep: \f$u^{(s-2)}\f$ and \f$u^{(s-1)}\f$
+         */
+        template <bool coupled>
+        using keep = keep_stages<-2, -1>;
+
+        /**
+         * @brief number of slots of the work view of `close_diffusion`: the error estimate when embedded
+         *
+         * @tparam is_embedded true for an embedded method
+         */
+        template <bool is_embedded>
+        static constexpr std::size_t close_storage = is_embedded ? 1 : 0;
+
+        /**
+         * @brief weights \f$a_1\f$, \f$a_2\f$, \f$a_3\f$ of the error estimate
+         *
+         * @param poly family of polynomials
+         * @param plan plan of the step, \f$s \geq 2\f$
+         * @throw std::invalid_argument if \f$s < 2\f$
+         */
+        template <typename poly_t>
+        static std::array<typename poly_t::value_t, 3>
+        weights( poly_t const& poly, typename poly_t::plan_t const& plan )
+        {
+            using value_t = typename poly_t::value_t;
+
+            if ( plan.s < 2 )
+            {
+                throw std::invalid_argument( "the embedded error estimate of a first order stabilized method needs at least 2 stages" );
+            }
+
+            value_t const one = static_cast<value_t>( 1. );
+
+            value_t const c_sm2 = poly.dP0( plan, plan.s - 2 );
+            value_t const c_sm1 = poly.dP0( plan, plan.s - 1 );
+            value_t const d_sm2 = poly.ddP0( plan, plan.s - 2 );
+            value_t const d_sm1 = poly.ddP0( plan, plan.s - 1 );
+            value_t const d_s   = poly.ddP0( plan, plan.s );
+
+            // a_1 = (1 - c_{s-1}) M, a_2 = (c_{s-2} - 1) M, a_3 = (c_{s-1} - c_{s-2}) M
+            // with
+            // M = (d_s - 1) / ( (c_{s-2} - 1)(d_{s-1} - d_s) - (c_{s-1} - 1)(d_{s-2} - d_s) )
+            value_t const M = ( d_s - one ) / ( ( c_sm2 - one ) * ( d_sm1 - d_s ) - ( c_sm1 - one ) * ( d_sm2 - d_s ) );
+
+            return { ( one - c_sm1 ) * M, ( c_sm2 - one ) * M, ( c_sm1 - c_sm2 ) * M };
+        }
+
+        /**
+         * @brief returns the last stage of the sweep and, for an embedded method, the error estimate
+         *
+         * @param poly  family of polynomials, of order 1
+         * @param plan  plan of the step
+         * @param sweep result of the Chebyshev sweep, \f$u^{(s)}\f$ and the kept stages \f$u^{(s-2)}\f$, \f$u^{(s-1)}\f$
+         * @param U     work view of `close_storage<is_embedded>` slots
+         */
+        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename view_t>
+        diffusion_result<state_t>
+        close_diffusion( problem_t&,
+            poly_t const& poly,
+            typename poly_t::plan_t const& plan,
+            coefficients_t const&,
+            sweep_t& sweep,
+            value_t,
+            value_t,
+            state_t&,
+            view_t const& U ) const
+        {
+            static_assert( poly_t::order == 1, "The error estimate from the last three stages is the one of a first order method" );
+
+            // work view slots:
+            // | slot  | variables | mathematic representation |
+            // |-------|-----------|---------------------------|
+            // | sweep | u_s       | $u^{(s)}$, last stage     |
+            // | sweep | u_sm2     | $u^{(s-2)}$, kept stage   |
+            // | sweep | u_sm1     | $u^{(s-1)}$, kept stage   |
+            // | 0     | err       | error estimate (embedded) |
+
+            auto& u_s = sweep.u_n;
+
+            if constexpr ( is_embedded )
+            {
+                auto& u_sm2 = slot<0>( sweep.u_kept );
+                auto& u_sm1 = slot<1>( sweep.u_kept );
+                auto& err   = slot<0>( U );
+
+                auto const [a_1, a_2, a_3] = weights( poly, plan );
+
+                // err = a_1 u^{(s-2)} + a_2 u^{(s-1)} + a_3 u^{(s)}
+                err = a_1 * u_sm2 + a_2 * u_sm1 + a_3 * u_s;
+
+                return { u_s, err, 0 };
+            }
+            else // ! is_embedded
+            {
+                return { u_s, u_s, 0 };
+            }
         }
     };
 
