@@ -29,14 +29,14 @@ namespace pirock_test
 
     /**
      * @brief `rock2_finish` of WP2, before ROCK2 became `pirock_finish<0, alpha_one>`: the body of `close_diffusion` is copied as it
-     * was, only its signature follows the interface of the finishing procedures
+     * was, only its signature and its work slots, taken from a view, follow the interface of the finishing procedures
      */
     struct wp2_rock2_finish : stab::uncoupled_finish
     {
-        template <bool is_embedded, bool has_R = false, bool has_A = false>
-        static constexpr std::size_t n_storage = 4;
+        template <bool is_embedded>
+        static constexpr std::size_t close_storage = 3;
 
-        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename array_t>
+        template <bool is_embedded, bool coupled, typename problem_t, typename poly_t, typename coefficients_t, typename sweep_t, typename value_t, typename state_t, typename view_t>
         stab::diffusion_result<state_t>
         close_diffusion( problem_t& f,
             poly_t const&,
@@ -46,14 +46,14 @@ namespace pirock_test
             value_t,
             value_t dt,
             state_t&,
-            array_t& U ) const
+            view_t const& U ) const
         {
             using rock_coeff = typename poly_t::rock_coeff;
 
             auto& u_sm2      = sweep.u_n;
-            auto& us_sm1     = U[0];
-            auto& fe_tmp_bis = U[2];
-            auto& fe_tmp     = U[3];
+            auto& us_sm1     = stab::slot<0>( U );
+            auto& fe_tmp_bis = stab::slot<1>( U );
+            auto& fe_tmp     = stab::slot<2>( U );
 
             value_t const t_sm2     = sweep.t_n;
             value_t const delta_t_1 = dt * rock_coeff::fp1[plan.deg_index - 1]; // \sigma \Delta t

@@ -88,8 +88,15 @@ namespace stabilized_test
         };
         std::array<state_t, 8> U{};
         state_t u0 = 1.;
-        auto sweep = stab::chebyshev_sweep( f, poly, plan, n, 0., 1., u0, U, keep );
-        return std::make_tuple( sweep.u_n, sweep.t_n, sweep.t_kept, U );
+        auto sweep = stab::chebyshev_sweep( f, poly, plan, n, 0., 1., u0, stab::make_work_view<0, 8>( U ), keep );
+        if constexpr ( sizeof...( offsets ) > 0 )
+        {
+            return std::make_tuple( sweep.u_n, sweep.t_n, sweep.t_kept, stab::slot<0>( sweep.u_kept ) );
+        }
+        else // sizeof...( offsets ) == 0
+        {
+            return std::make_tuple( sweep.u_n, sweep.t_n, sweep.t_kept, state_t{} );
+        }
     }
 
     /**
@@ -119,18 +126,18 @@ namespace stabilized_test
     rock2_stability_function( std::size_t s, std::complex<double> z )
     {
         stab::rock2_poly<double> const poly;
-        auto const plan = poly.plan( s );
+        auto const plan  = poly.plan( s );
         using rock_coeff = stab::rock2_poly<double>::rock_coeff;
 
         std::complex<double> p_jm2 = 1.;
         std::complex<double> p_jm1 = 1. + poly.coeffs( plan, 1 ).mu_t * z;
         for ( std::size_t j = 2; j <= plan.degree; ++j )
         {
-            auto const c                     = poly.coeffs( plan, j );
-            double const kappa               = -c.nu;
+            auto const c                   = poly.coeffs( plan, j );
+            double const kappa             = -c.nu;
             std::complex<double> const p_j = ( 1. + kappa ) * p_jm1 - kappa * p_jm2 + c.mu_t * z * p_jm1;
-            p_jm2                            = p_jm1;
-            p_jm1                            = p_j;
+            p_jm2                          = p_jm1;
+            p_jm1                          = p_j;
         }
         double const sigma = rock_coeff::fp1[plan.deg_index - 1];
         double const tau   = sigma * rock_coeff::fp2[plan.deg_index - 1] + sigma * sigma;
@@ -163,10 +170,10 @@ namespace stabilized_test
             return 0.;
         }
 
-        t_jm2              = 1.;
-        t_jm1              = w0;
-        dt_jm2             = 0.;
-        dt_jm1             = 1.;
+        t_jm2          = 1.;
+        t_jm1          = w0;
+        dt_jm2         = 0.;
+        dt_jm1         = 1.;
         double ddt_jm2 = 0., ddt_jm1 = 0.;
         for ( std::size_t j = 2; j <= m; ++j )
         {
@@ -357,13 +364,13 @@ TEST_CASE( "stabilized::keep_stages" )
         auto const plan = rock2.plan( s );
         double const z  = -3.;
 
-        auto const [u_sm2, t_sm2, t_kept_0, U_0] = sweep_value( rock2, plan, plan.degree, z );
+        auto const [u_sm2, t_sm2, t_kept_0, u_kept_0] = sweep_value( rock2, plan, plan.degree, z );
         for ( std::size_t ell : { 1UL, 2UL } )
         {
-            auto const [u_sm2pl, t_sm2pl, t_kept, U] = sweep_value( rock2, plan, plan.degree + ell, z, stab::keep_stages<0>() );
+            auto const [u_sm2pl, t_sm2pl, t_kept, u_kept] = sweep_value( rock2, plan, plan.degree + ell, z, stab::keep_stages<0>() );
 
             INFO( "s = ", s, ", ell = ", ell );
-            CHECK( U[stab::sweep_storage<false>] == u_sm2 );
+            CHECK( u_kept == u_sm2 );
             CHECK( t_kept[0] == t_sm2 );
             CHECK( t_sm2pl == doctest::Approx( rock2.abscissa( plan, plan.degree + ell ) ) );
         }
@@ -387,7 +394,12 @@ TEST_CASE( "stabilized::fixed_stages" )
         };
         auto solve = [&]( auto const& algo )
         {
-            return ponio::solve( pb, algo, std::valarray<double>{ 1., 2. }, ponio::time_span<double>{ 0., 1. }, 0.1, ponio::observer::null_observer() );
+            return ponio::solve( pb,
+                algo,
+                std::valarray<double>{ 1., 2. },
+                ponio::time_span<double>{ 0., 1. },
+                0.1,
+                ponio::observer::null_observer() );
         };
 
         solve( rk::rock::rock2( eig ).stages( 10 ) );
@@ -427,7 +439,7 @@ TEST_CASE( "stabilized::fixed_stages" )
             INFO( "z = ", z.real(), " + i ", z.imag() );
 
             // \lambda = z / \Delta t
-            double const dt = 0.5;
+            double const dt      = 0.5;
             cplx const lambda_dt = z;
             auto pb_scaled       = [z, dt]( double, cplx const& u, cplx& du )
             {
@@ -436,10 +448,10 @@ TEST_CASE( "stabilized::fixed_stages" )
 
             // RKC2, 10 stages: R(z) = a_s + b_s T_s( \omega_0 + \omega_1 z )
             stab::rkc2_poly<double> const rkc2;
-            auto const plan = rkc2.plan( 10 );
-            auto const t_w0 = stabilized_test::chebyshev_long_double( 10, plan.w0 );
-            double const b_s = static_cast<double>( t_w0[2] / ( t_w0[1] * t_w0[1] ) );
-            double const a_s = 1. - b_s * static_cast<double>( t_w0[0] );
+            auto const plan   = rkc2.plan( 10 );
+            auto const t_w0   = stabilized_test::chebyshev_long_double( 10, plan.w0 );
+            double const b_s  = static_cast<double>( t_w0[2] / ( t_w0[1] * t_w0[1] ) );
+            double const a_s  = 1. - b_s * static_cast<double>( t_w0[0] );
             cplx const r_rkc2 = a_s + b_s * stabilized_test::chebyshev_complex( 10, plan.w0 + plan.w1 * lambda_dt );
 
             cplx const u_rkc2 = ponio::solve( pb_scaled,
@@ -540,7 +552,7 @@ TEST_CASE_TEMPLATE_DEFINE( "stabilized::non_autonomous_as_autonomous", method_ta
         du = { std::cos( u[1] ) - u[0], 1. };
     };
 
-    double const y = ponio::solve( non_autonomous,
+    double const y                = ponio::solve( non_autonomous,
         method_tag::make(),
         1.,
         ponio::time_span<double>{ t0, tf },
