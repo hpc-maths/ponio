@@ -1,0 +1,65 @@
+{
+    "metadata": {
+        "format": "ponio-stabilized-reference 3",
+        "case": "lin",
+        "method": "rkl1_s5",
+        "source": "main",
+        "source_commit": "5e5cd13",
+        "generator": "ponio/test/reference/gen_main.cpp",
+        "problem": "du/dt = -lambda u with lambda = 50, u(0) = 1",
+        "state_type": "double",
+        "factory": "ponio::runge_kutta::explicit_rkl1<5>()",
+        "order": 1,
+        "t0": 0,
+        "t_end": 1,
+        "adaptive": false,
+        "dt0": 0.1,
+        "n_stages": "info().number_of_stages",
+        "err": "info().error, unused by a fixed step method"
+    },
+    "steps": {
+        "t": [
+            0, 0.1, 0.2, 0.30000000000000004, 0.4, 0.5, 0.6000000000000001, 0.7000000000000001,
+            0.8, 0.9
+        ],
+        "dt": [
+            0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1,
+            0.1, 0.09999999999999998
+        ],
+        "accepted": [
+            true, true, true, true, true, true, true, true,
+            true, true
+        ],
+        "n_stages": [
+            5, 5, 5, 5, 5, 5, 5, 5,
+            5, 5
+        ],
+        "n_eval_D": [
+            5, 5, 5, 5, 5, 5, 5, 5,
+            5, 5
+        ],
+        "n_eval_R": [
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0
+        ],
+        "n_eval_A": [
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0
+        ],
+        "n_eval_fast": [
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0
+        ],
+        "n_eval_slow": [
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0
+        ],
+        "err": [
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0
+        ]
+    },
+    "final_state": [
+        7.094174124618397e-06
+    ]
+}

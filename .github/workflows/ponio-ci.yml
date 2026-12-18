@@ -128,6 +128,11 @@ jobs:
         run: |
           export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$LD_LIBRARY_PATH"
           pixi run test
+      - name: Run reference tests
+        shell: pixi run bash {0}
+        run: |
+          export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$LD_LIBRARY_PATH"
+          pixi run reference_test
       - name: Execute notebooks
         run: pixi run nbval
       - name: Execute examples
@@ -170,6 +175,8 @@ jobs:
         run: pixi run build_test
       - name: Run tests
         run: pixi run test
+      - name: Run reference tests
+        run: pixi run reference_test
   # check all examples (eigen/samurai/...)
   all-examples-check:
     needs: [pre-commit, cppcheck]
