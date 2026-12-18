@@ -128,7 +128,7 @@ The algorithm of RKL1 is the following:
    \begin{aligned}
       y^{(0)} &= y^n \\
       y^{(1)} &= y^n + \tilde{\mu}_1\Delta t f(t^n, y^n) \\
-      y^{(j)} &= \mu_jy^{(j-1)} + \nu_j y^{(j-2)} + \tilde{\mu}_j\Delta t f(t^n, y^{(j-1)}), \quad j=2,\dots, s \\
+      y^{(j)} &= \mu_jy^{(j-1)} + \nu_j y^{(j-2)} + \tilde{\mu}_j\Delta t f(t^n + c_{j-1}\Delta t, y^{(j-1)}), \quad j=2,\dots, s \\
       y^{(n+1)} &= y^{(s)}
    \end{aligned}
 
@@ -140,7 +140,7 @@ with coefficients given by
 
 .. math::
 
-  \tilde{\mu}_j = \frac{2j-1}{j}\frac{2}{s^2 + s}
+  \tilde{\mu}_j = \frac{2j-1}{j}\frac{2}{s^2 + s}, \qquad c_j = \frac{j^2 + j}{s^2 + s}
 
 where :math:`s` is the number of stages of the method.
 
@@ -164,7 +164,7 @@ The algorithm of RKL2 is the following:
    \begin{aligned}
       y^{(0)} &= y^n \\
       y^{(1)} &= y^{(0)} + \tilde{\mu}_1\Delta t f(t^n, y^{(0)}) \\
-      y^{(j)} &= \mu_jy^{(j-1)} + \nu_j y^{(j-2)} + (1-\mu_j-\nu_j)y^{(0)} + \tilde{\mu}_j\Delta t f(t^n, y^{(j-1)}) + \tilde{\gamma}_j\Delta tf(t^n, y^{(0)}), \quad j=2,\dots, s \\
+      y^{(j)} &= \mu_jy^{(j-1)} + \nu_j y^{(j-2)} + (1-\mu_j-\nu_j)y^{(0)} + \tilde{\mu}_j\Delta t f(t^n + c_{j-1}\Delta t, y^{(j-1)}) + \tilde{\gamma}_j\Delta tf(t^n, y^{(0)}), \quad j=2,\dots, s \\
       y^{(n+1)} &= y^{(s)}
    \end{aligned}
 
@@ -181,6 +181,10 @@ with coefficients given by
 .. math::
 
   \tilde{\gamma}_j = -a_{j-1}\tilde{\mu}_j
+
+.. math::
+
+  c_0 = 0, \qquad c_1 = \frac{c_2}{3}, \qquad c_j = \frac{j^2 + j - 2}{s^2 + s - 2},\ 2\leq j
 
 where
 
