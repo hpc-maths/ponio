@@ -54,12 +54,12 @@ and where :math:`T_j(x)` is the Chebyshev polynomial.
 
 + **name:** RKC2
 + **label in ponio:** :cpp:class:`ponio::runge_kutta::chebyshev::explicit_rkc2`
-+ **stages:** static number ``N_stages_``
++ **stages:** fixed number ``N_stages_``, or dynamic
 + **order:** 2
 
-.. warning::
+.. note::
 
-  In ponio library the number of stages of RKC2 is static, you can't get dynamic number of stages for this method, look at :cpp:func:`ponio::runge_kutta::rock::rock2` or :cpp:func:`ponio::runge_kutta::rock::rock4` methods for dynamic number of stages (and optional adaptive time step method).
+  ``explicit_rkc2<N>`` has a fixed number of stages ``N``. :cpp:func:`ponio::runge_kutta::chebyshev::rkc2` builds RKC2 with a number of stages computed at each step from the spectral radius, and ``.stages( s )`` fixes it on any stabilized method.
 
 
 ROCK2 method
@@ -81,7 +81,7 @@ We write the method ROCK2 presented in :cite:`abdulle:2001`. The algorithm of RO
 where :math:`\mu_j`, :math:`\nu_j` and :math:`\kappa_j` coefficients coming from a minimization problem.
 
 + **name:** ROCK2
-+ **label in ponio:** :cpp:class:`ponio::runge_kutta::rock::rock2_impl`
++ **label in ponio:** :cpp:class:`ponio::runge_kutta::stabilized::stabilized_rk`
 + **helper function in ponio:** :cpp:func:`ponio::runge_kutta::rock::rock2(eig_computer_t&&)`, :cpp:func:`ponio::runge_kutta::rock::rock2()`
 + **stages:** dynamic number of stages
 + **order:** 2
@@ -107,10 +107,25 @@ We write the method ROCK2 presented in :cite:`abdulle:2002`. The algorithm of RO
 where :math:`\mu_j`, :math:`\nu_j` and :math:`\kappa_j` coefficients coming from a minimization problem, and :math:`a_{ij}`, :math:`b_i` coming from an order 4 method build with :math:`y_{s-4}` as initial condition.
 
 + **name:** ROCK4
-+ **label in ponio:** :cpp:class:`ponio::runge_kutta::rock::rock4_impl`
++ **label in ponio:** :cpp:class:`ponio::runge_kutta::stabilized::stabilized_rk`
 + **helper function in ponio:** :cpp:func:`ponio::runge_kutta::rock::rock4(eig_computer_t&&)`, :cpp:func:`ponio::runge_kutta::rock::rock4()`
 + **stages:** dynamic number of stages
 + **order:** 4
+
+Error norm and time step controller
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An embedded stabilized method (``rock2<true>()``, ``rock4<true>()``) accepts a step when the norm of its error estimate is lower than 1. The norm and the controller of the time step are chosen on the method:
+
+.. code-block:: cpp
+
+  namespace stab = ponio::runge_kutta::stabilized;
+  auto method = ponio::runge_kutta::rock::rock2<true>().norm( stab::scaled_max_norm() ).controller( stab::watts_gustafsson<>() );
+
++ **norms:** ``scaled_rms_max`` (default of ROCK2, scale :math:`\max(|u^n_i|, |u^{n+1}_i|)`), ``scaled_rms_unp1`` (default of ROCK4, scale :math:`|u^{n+1}_i|`), ``scaled_max_norm``, or any callable ``n( e, un, unp1, atol, rtol )``. The ghost cells of a samurai field are not degrees of freedom and do not weigh in the norm.
++ **controllers:** ``rock_standard<p>`` (default of ROCK2 with :math:`p=2` and of ROCK4 with :math:`p=4`), ``watts_gustafsson<p>``, ``pirock_controller`` (controller of PIROCK), or any type that satisfies the concept ``step_controller``.
+
+A method also accepts a problem with named operators: ``stab::make_stabilized_problem( stab::diffusion( f ) )``.
 
 Runge-Kutta Legendre method
 ---------------------------
@@ -146,12 +161,12 @@ where :math:`s` is the number of stages of the method.
 
 + **name:** RKL1
 + **label in ponio:** :cpp:class:`ponio::runge_kutta::legendre::explicit_rkl1`
-+ **stages:** static number ``N_stages_``
++ **stages:** fixed number ``N_stages_``, or dynamic
 + **order:** 1
 
-.. warning::
+.. note::
 
-  In ponio library the number of stages of RKL1 is static, you can't get dynamic number of stages for this method, look at :cpp:func:`ponio::runge_kutta::rock::rock2` or :cpp:func:`ponio::runge_kutta::rock::rock4` methods for dynamic number of stages (and optional adaptive time step method).
+  ``explicit_rkl1<N>`` has a fixed number of stages ``N``. :cpp:func:`ponio::runge_kutta::legendre::rkl1` builds RKL1 with a number of stages computed at each step from the spectral radius, and ``.stages( s )`` fixes it on any stabilized method.
 
 
 Runge-Kutta Legend second order method
@@ -203,9 +218,9 @@ where :math:`s` is the number of stages of the method
 
 + **name:** RKL2
 + **label in ponio:** :cpp:class:`ponio::runge_kutta::legendre::explicit_rkl2`
-+ **stages:** static number ``N_stages_``
++ **stages:** fixed number ``N_stages_``, or dynamic
 + **order:** 2
 
-.. warning::
+.. note::
 
-  In ponio library the number of stages of RKL2 is static, you can't get dynamic number of stages for this method, look at :cpp:func:`ponio::runge_kutta::rock::rock2` or :cpp:func:`ponio::runge_kutta::rock::rock4` methods for dynamic number of stages (and optional adaptive time step method).
+  ``explicit_rkl2<N>`` has a fixed number of stages ``N``. :cpp:func:`ponio::runge_kutta::legendre::rkl2` builds RKL2 with a number of stages computed at each step from the spectral radius, and ``.stages( s )`` fixes it on any stabilized method.
