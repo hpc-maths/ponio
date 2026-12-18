@@ -415,6 +415,162 @@ namespace RDA_method
 
 } // namespace RDA_method
 
+namespace DA_method
+{
+    template <typename Algorithm_t, typename T = double>
+    auto
+    solve_exp( Algorithm_t& algo, T dt, T Tf, T lambda )
+    {
+        using state_t = T;
+
+        // PIROCK diffusion-advection: the diffusion first, then the advection
+        auto pb = ponio::make_problem(
+            [=]( T, state_t y, state_t& dy )
+            {
+                dy = lambda * y;
+            },
+            [=]( T, state_t y, state_t& dy )
+            {
+                dy = ( 1. - lambda ) * y;
+            } );
+
+        state_t y0                 = 1.0;
+        ponio::time_span<T> t_span = { 0., Tf };
+
+        auto obs = []( T, state_t, T ) {};
+        return ::ponio::solve( pb, algo, y0, t_span, dt, obs );
+    }
+
+    template <typename Algorithm_t, typename T = double>
+    auto
+    check_order( Algorithm_t algo = Algorithm_t(), T lambda = 0.33 )
+    {
+        std::vector<T> errors;
+        std::vector<T> dts;
+
+        T Tf = 1.0;
+
+        T u_exa = std::exp( Tf );
+
+        for ( auto n_iter : { 50, 25, 20, 15, 10 } )
+        {
+            T dt    = Tf / n_iter;
+            T u_sol = solve_exp( algo, dt, Tf, lambda );
+            errors.push_back( std::log( error( u_exa, u_sol ) ) );
+            dts.push_back( std::log( dt ) );
+        }
+
+        return mayor_method( dts, errors );
+    }
+
+} // namespace DA_method
+
+namespace D_method
+{
+    /**
+     * @brief solves \f$\dot{y} = y\f$ given as a problem made of a diffusion only (`make_stabilized_problem( diffusion( f ) )`)
+     */
+    template <typename Algorithm_t, typename T = double>
+    auto
+    solve_exp( Algorithm_t& algo, T dt, T Tf )
+    {
+        using state_t = T;
+
+        auto pb = ponio::runge_kutta::stabilized::make_stabilized_problem( ponio::runge_kutta::stabilized::diffusion(
+            []( T, state_t y, state_t& dy )
+            {
+                dy = y;
+            } ) );
+
+        state_t y0                 = 1.0;
+        ponio::time_span<T> t_span = { 0., Tf };
+
+        auto obs = []( T, state_t, T ) {};
+        return ::ponio::solve( pb, algo, y0, t_span, dt, obs );
+    }
+
+    template <typename Algorithm_t, typename T = double>
+    auto
+    check_order( Algorithm_t algo = Algorithm_t() )
+    {
+        std::vector<T> errors;
+        std::vector<T> dts;
+
+        T Tf = 1.0;
+
+        T u_exa = std::exp( Tf );
+
+        for ( auto n_iter : { 50, 25, 20, 15, 10 } )
+        {
+            T dt    = Tf / n_iter;
+            T u_sol = solve_exp( algo, dt, Tf );
+            errors.push_back( std::log( error( u_exa, u_sol ) ) );
+            dts.push_back( std::log( dt ) );
+        }
+
+        return mayor_method( dts, errors );
+    }
+
+} // namespace D_method
+
+namespace multirate_method
+{
+    /**
+     * @brief solves the stiff linear split problem \f$\dot{y}_0 = \lambda(y_0 - y_1)\f$, \f$\dot{y}_1 = \zeta y_1\f$, with
+     * \f$F_F(y) = (\lambda(y_0 - y_1), 0)\f$ and \f$F_S(y) = (0, \zeta y_1)\f$, from \f$y(0) = (K, 1)\f$, \f$K = \lambda/(\lambda -
+     * \zeta)\f$
+     *
+     * The exact solution is \f$y(t) = (K e^{\zeta t}, e^{\zeta t})\f$.
+     */
+    template <typename Algorithm_t, typename T = double>
+    auto
+    solve_exp( Algorithm_t& algo, T dt, T Tf, T lambda, T zeta )
+    {
+        using state_t = std::valarray<T>;
+
+        auto pb = ponio::make_problem(
+            [=]( T, state_t const& y, state_t& dy )
+            {
+                dy[0] = lambda * ( y[0] - y[1] );
+                dy[1] = 0.;
+            },
+            [=]( T, state_t const& y, state_t& dy )
+            {
+                dy[0] = 0.;
+                dy[1] = zeta * y[1];
+            } );
+
+        state_t y0                 = { lambda / ( lambda - zeta ), 1. };
+        ponio::time_span<T> t_span = { 0., Tf };
+
+        auto obs = []( T, state_t const&, T ) {};
+        return ::ponio::solve( pb, algo, y0, t_span, dt, obs );
+    }
+
+    template <typename Algorithm_t, typename T = double>
+    auto
+    check_order( Algorithm_t algo, T lambda, T zeta )
+    {
+        std::vector<T> errors;
+        std::vector<T> dts;
+
+        T Tf = 1.0;
+
+        std::valarray<T> u_exa = { lambda / ( lambda - zeta ) * std::exp( zeta * Tf ), std::exp( zeta * Tf ) };
+
+        for ( auto n_iter : { 50, 25, 20, 15, 10 } )
+        {
+            T dt                   = Tf / n_iter;
+            std::valarray<T> u_sol = solve_exp( algo, dt, Tf, lambda, zeta );
+            errors.push_back( std::log( std::abs( u_exa - u_sol ).max() ) );
+            dts.push_back( std::log( dt ) );
+        }
+
+        return mayor_method( dts, errors );
+    }
+
+} // namespace multirate_method
+
 namespace splitting_method
 {
 

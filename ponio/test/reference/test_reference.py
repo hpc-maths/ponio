@@ -4,8 +4,9 @@
 
 """Tests of the numerical references of the stabilized methods (see README.md), run with `pixi run reference_test`.
 
-`test_main` runs the generator of the methods of `main`, built by CMake with the tests (`pixi run build_test`), in the
-build directory given by the environment variable PONIO_BUILD_DIR (default: build at the root of the repository).
+`test_main` runs the generator of the methods of `main`, and `test_branch` the generator of PIROCK on the cases of PR #107 and of
+mRKC, mROCK2 and RKC1 on the case of PR #109, both built by CMake with the tests (`pixi run build_test`), in the build directory given by the environment variable
+PONIO_BUILD_DIR (default: build at the root of the repository).
 """
 
 import json
@@ -38,6 +39,10 @@ RUNS = {
 EXPECTED = sorted(f"{case}_{method}" for case, methods in RUNS.items() for method in methods)
 # the runs of gen_main.cpp, which the tests run again
 MAIN_RUNS = sorted(name for name in EXPECTED if name.startswith(("lin_", "heat1d_")))
+# the runs of PIROCK of PR #107 and of the multirate methods of PR #109, one case per process (static sparse LU of PR #107, kept
+# by gen_branch for the same runs)
+BRANCH_CASES = ("nagumo_rd", "advdiff_da", "bruss_rda", "heat_multirate")
+BRANCH_RUNS = sorted(name for name in EXPECTED if name.startswith(tuple(f"{case}_" for case in BRANCH_CASES)))
 
 
 def close(a, b):
@@ -91,15 +96,29 @@ def test_file_is_well_formed(name):
     assert all(math.isfinite(x) for x in reference["final_state"])
 
 
+def generator(name):
+    """Path of a generator built from this checkout."""
+    candidates = [BUILD / "ponio" / "test" / "reference" / f"{name}{suffix}" for suffix in ("", ".exe")]
+    path = next((path for path in candidates if path.exists()), None)
+    if path is None:
+        pytest.fail(f"no {name} in {candidates[0].parent}: build the tests with `pixi run build_test`, or set PONIO_BUILD_DIR")
+    return path
+
+
 @pytest.fixture(scope="module")
 def main_runs(tmp_path_factory):
     """Directory of the run files written by gen_main, built from this checkout."""
-    candidates = [BUILD / "ponio" / "test" / "reference" / name for name in ("gen_main", "gen_main.exe")]
-    generator = next((path for path in candidates if path.exists()), None)
-    if generator is None:
-        pytest.fail(f"no gen_main in {candidates[0].parent}: build the tests with `pixi run build_test`, or set PONIO_BUILD_DIR")
     output = tmp_path_factory.mktemp("main_runs")
-    subprocess.run([generator, "--output", output], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([generator("gen_main"), "--output", output], check=True, stdout=subprocess.DEVNULL)
+    return output
+
+
+@pytest.fixture(scope="module")
+def branch_runs(tmp_path_factory):
+    """Directory of the run files written by gen_branch, built from this checkout: one process per case."""
+    output = tmp_path_factory.mktemp("branch_runs")
+    for case in BRANCH_CASES:
+        subprocess.run([generator("gen_branch"), "--case", case, "--output", output], check=True, stdout=subprocess.DEVNULL)
     return output
 
 
@@ -112,6 +131,20 @@ def test_main(main_runs, name):
     # run again the methods of main and compare each attempt and the final state with the reference
     ok, description = reference_data.compare(
         reference_data.read_reference(DATA / f"{name}.json"), reference_data.read_run(main_runs / f"{name}.csv")
+    )
+    assert ok, description
+
+
+def test_branch_runs(branch_runs):
+    assert sorted(path.stem for path in branch_runs.glob("*.csv")) == BRANCH_RUNS
+
+
+@pytest.mark.parametrize("name", BRANCH_RUNS)
+def test_branch(branch_runs, name):
+    """PIROCK and the multirate methods of this checkout against the data of PR #107 and PR #109: same runs, same tolerances and
+    same counters as test_main."""
+    ok, description = reference_data.compare(
+        reference_data.read_reference(DATA / f"{name}.json"), reference_data.read_run(branch_runs / f"{name}.csv")
     )
     assert ok, description
 

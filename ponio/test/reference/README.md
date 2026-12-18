@@ -20,18 +20,22 @@ The data come from three sources:
 | `run_data.hpp` | writer of the run files of the generators |
 | `reference_cases.hpp`, `reference_cases_eigen.hpp` | the test cases (operators, initial states, spectral radii, Jacobians) |
 | `main_runs.hpp` | the runs of `main` |
+| `pirock_runs.hpp` | the runs of PIROCK (PR #107), built against PR #107 or against this checkout |
+| `multirate_runs.hpp` | the runs of mRKC, mROCK2 and RKC1 (PR #109), built against PR #109 or against this checkout |
 | `gen_main.cpp`, `gen_pr107.cpp`, `gen_pr109.cpp` | one generator per source |
+| `gen_branch.cpp` | the runs of `pirock_runs.hpp` and `multirate_runs.hpp` with the methods of this checkout, compared with the files of PR #107 and PR #109 by `test_branch` |
 | `generate.py` | builds and runs the generators, turns their run files into reference files, or checks the data |
 | `reference_data.py` | reads run and reference files, writes reference files, compares a run with its reference |
 | `test_reference.py` | the tests, run with pytest |
 
-`pixi run reference_test` builds the tests, among them `gen_main` (CMake target `reference_gen_main`), and runs `test_reference.py` with pytest:
+`pixi run reference_test` builds the tests, among them `gen_main` and `gen_branch` (CMake targets `reference_gen_main` and `reference_gen_branch`, the latter when Eigen is found), and runs `test_reference.py` with pytest:
 
 - `test_files` and `test_file_is_well_formed` check that every expected file is present and well formed (steps that add up to $t_{end}$, fixed step runs without rejection, finite values);
 - `test_main_runs` and `test_main` run `gen_main`, built from this checkout, and compare each run of `main` with its file;
+- `test_branch_runs` and `test_branch` run `gen_branch`, built from this checkout, once per case, and compare each run of PIROCK with the file of PR #107 (cases, factories, steps, tolerances and Shampine variants of `pirock_runs.hpp`) and each run of mRKC, mROCK2 and RKC1 with the file of PR #109 (`multirate_runs.hpp`), under the same rules;
 - `test_run_file_to_reference`, `test_non_finite_numbers_are_rejected` and `test_compare` check the conversion of a run file, the [file format](#file-format) and the comparison rules.
 
-Without pixi, build the target `reference_gen_main`, then run `pytest ponio/test/reference`; set `PONIO_BUILD_DIR` if the build directory is not `build` at the root of the repository.
+Without pixi, build the targets `reference_gen_main` and `reference_gen_branch`, then run `pytest ponio/test/reference`; set `PONIO_BUILD_DIR` if the build directory is not `build` at the root of the repository.
 
 ## Compare an implementation with a reference
 
@@ -51,7 +55,7 @@ A C++ program runs the implementation and writes its run files, then Python comp
    assert ok, description
    ```
 
-`gen_main.cpp` and `test_main` do this for every run of `main`.
+`gen_main.cpp` and `test_main` do this for every run of `main`, `gen_branch.cpp` and `test_branch` for every run of PR #107 and PR #109.
 The metadata of each file give everything needed to rebuild the run: problem, factory call, spectral radius, step or tolerances.
 
 Rules of the comparison (`reference_data.compare`):
@@ -319,8 +323,8 @@ The check only measures something where `-ffp-contract=fast` emits fused multipl
 
 The generators only call the public API of each source, but some behaviours shape how they do it:
 
-- **Shampine's trick of PR #107 cannot be copied.** `ponio::shampine_trick::shampine_trick<Eigen::VectorXd>` holds an `Eigen::SparseLU`, which is neither copyable nor movable (Eigen 3.4 and 5). Passed as an lvalue, it makes PIROCK keep a reference to it, and that PIROCK can be copied: `gen_pr107.cpp` keeps one object for the whole process (`shampine()`), which every PIROCK with Shampine's trick refers to.
-- **The sparse solver of PR #107 is global.** `linear_algebra<Eigen::SparseMatrix<double>>` keeps its `SparseLU` and its "pattern analyzed" flag in static storage, so problems with different sparsity patterns cannot share a process: `gen_pr107` runs one case per process.
+- **Shampine's trick of PR #107 cannot be copied.** `ponio::shampine_trick::shampine_trick<Eigen::VectorXd>` holds an `Eigen::SparseLU`, which is neither copyable nor movable (Eigen 3.4 and 5). Passed as an lvalue, it makes PIROCK keep a reference to it, and that PIROCK can be copied: `pirock_runs.hpp` keeps one object for the whole process (`shampine()`), which every PIROCK of PR #107 with Shampine's trick refers to; in this checkout the object only turns Shampine's trick on, and the reaction solver held by each method applies the filter with its own factorization.
+- **The sparse solver of PR #107 is global.** `linear_algebra<Eigen::SparseMatrix<double>>` keeps its `SparseLU` and its "pattern analyzed" flag in static storage, so problems with different sparsity patterns cannot share a process: `gen_pr107` runs one case per process, and so does `gen_branch`, which shares its runs.
 - **`info().number_of_eval` can differ from the calls.** The embedded ROCK2 of `main` adds one evaluation that it does not make (`rock.hpp`, `_info.number_of_eval += 1` in the embedded branch); mROCK2 of PR #109 derives its counts from it (40 fast and 4 slow calls reported for 30 and 3). The files count the calls themselves.
 - **The solvers differ between the sources.** PR #109 predates the last-step rule of `main` (PR #112), PR #107 and PR #109 predate the compensated sum of the time steps (PR #122). The driver uses the solver of each source, so the files record what `ponio::make_solver_range` of that source does.
 - **The reaction stages of PR #107 keep the last reaction value of the Newton iteration.** `pirock_newton` returns the iterate after the last correction without evaluating $F_R$ on it, and PIROCK uses the value of the previous iterate. The difference is of the order of the last correction (below $10^{-10}$ in mean absolute value), which is not negligible against $10^{-12}$: an implementation must keep this rule to match.

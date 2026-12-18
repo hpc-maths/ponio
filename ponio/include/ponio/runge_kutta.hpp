@@ -12,6 +12,8 @@
 #include "runge_kutta/erk.hpp"
 #include "runge_kutta/exprk.hpp"
 #include "runge_kutta/lrk.hpp"
+#include "runge_kutta/mrkc.hpp"
+#include "runge_kutta/mrock.hpp"
 #include "runge_kutta/rkc.hpp"
 #include "runge_kutta/rkl.hpp"
 
@@ -30,9 +32,13 @@ namespace ponio::runge_kutta
     // using lawson_runge_kutta::make_lawson;
 
     using chebyshev::explicit_rkc2; // NOLINT(misc-unused-using-decls): using to improve interface
+    using chebyshev::rkc1;          // NOLINT(misc-unused-using-decls): using to improve interface
+    using chebyshev::rkc2;          // NOLINT(misc-unused-using-decls): using to improve interface
 
     using legendre::explicit_rkl1; // NOLINT(misc-unused-using-decls): using to improve interface
     using legendre::explicit_rkl2; // NOLINT(misc-unused-using-decls): using to improve interface
+    using legendre::rkl1;          // NOLINT(misc-unused-using-decls): using to improve interface
+    using legendre::rkl2;          // NOLINT(misc-unused-using-decls): using to improve interface
 
 } // namespace ponio::runge_kutta
 
