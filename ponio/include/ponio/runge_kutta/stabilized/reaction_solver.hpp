@@ -55,7 +55,8 @@ namespace ponio::runge_kutta::stabilized
      * A solver object lives as long as the method that holds it, and owns its matrices and factorizations. In one step:
      *
      * - `solve<1>( f_R, a, t^n, K, u, f_R_u, n_eval )` solves \f$u - aF_R(t^n, u) = K\f$ from the initial guess \f$K\f$; it fixes
-     *   the point \f$(t^n, K)\f$ of the Jacobian \f$J_R\f$ of Shampine's trick for the rest of the step;
+     *   the point \f$(t^n, K)\f$ of the Jacobian \f$J_R\f$ of Shampine's trick (the frozen solver follows PR #107: its
+     *   filter uses the matrix last refreshed by the Newton iterations of the stages);
      * - `solve<2>( f_R, a, t, rhs, u, f_R_u, n_eval )` solves \f$u - aF_R(t, u) = rhs\f$ from the initial guess \f$rhs\f$;
      * - `filter<k>( x, tmp, out )` returns \f$(I - aJ_R(t^n, K))^{-k}x\f$, computed in `out` with the temporary `tmp`, with
      *   Shampine's trick, and \f$x\f$ itself without it.
@@ -417,8 +418,8 @@ namespace ponio::runge_kutta::stabilized
      * follows the same rule. The value of \f$F_R\f$ kept for each stage is the last one computed, at the iterate before the last
      * correction (PR #107).
      *
-     * Shampine's filter always solves with \f$M_K\f$: \f$J_R\f$ is the Jacobian at \f$(t^n, K)\f$, whatever the number of Newton
-     * corrections. Each factorization analyzes the sparsity pattern once per solver, and again only if it changes.
+     * Shampine's filter solves with the last factorization of the stages, as in PR #107: \f$M_K\f$, or \f$M_k\f$ if a stage
+     * refreshed it. Each factorization analyzes the sparsity pattern once per solver, and again only if it changes.
      *
      * @tparam matrix_t               type of the Jacobian \f$J_R\f$, whose `linear_algebra` has a `factorization_type`
      * @tparam value_t                type of time
@@ -436,7 +437,7 @@ namespace ponio::runge_kutta::stabilized
         // factorizations held by the solver:
         // | name | matrix                       | role                                                    |
         // |------|------------------------------|---------------------------------------------------------|
-        // | M_K  | $I - a J_R(t^n, K)$          | first matrix of the stage 1, and Shampine's filter      |
+        // | M_K  | $I - a J_R(t^n, K)$          | first matrix of the stage 1                             |
         // | M_k  | $I - a J_R(t, u_k)$          | matrix refreshed at the iterate $u_k$ of a stage        |
         factorization_t M_K;
         factorization_t M_k;
@@ -505,13 +506,12 @@ namespace ponio::runge_kutta::stabilized
         }
 
         /**
-         * @brief \f$M_K^{-k}x\f$ with Shampine's trick, \f$x\f$ otherwise
+         * @brief \f$M^{-k}x\f$ with Shampine's trick, \f$M\f$ the last factorization of the stages, \f$x\f$ otherwise
          *
          * @tparam k number of applications (1 or 2)
          * @param x   right-hand side
          * @param tmp temporary state
          * @param out result (with Shampine's trick)
-         * @throw std::logic_error with Shampine's trick, if no stage 1 was solved
          */
         template <std::size_t k>
         state_t const&
@@ -521,17 +521,21 @@ namespace ponio::runge_kutta::stabilized
 
             if constexpr ( shampine_trick_enable )
             {
+                // The filter follows PR #107: M is the last factorization of the stages, M_k if refreshed, M_K otherwise, so
+                // J_R depends on the number of Newton corrections. Fixing J_R at ( t^n, K ) is an open point (WP9).
+                factorization_t const& M = refreshed ? M_k : M_K;
+
                 if constexpr ( k == 1 )
                 {
-                    // out = M_K^{-1} x
-                    out = M_K.solve( x );
+                    // out = M^{-1} x
+                    out = M.solve( x );
                 }
                 else // k == 2
                 {
-                    // tmp = M_K^{-1} x
-                    // out = M_K^{-1} tmp = M_K^{-2} x
-                    tmp = M_K.solve( x );
-                    out = M_K.solve( tmp );
+                    // tmp = M^{-1} x
+                    // out = M^{-1} tmp = M^{-2} x
+                    tmp = M.solve( x );
+                    out = M.solve( tmp );
                 }
 
                 return out;

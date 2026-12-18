@@ -259,10 +259,11 @@ TEST_CASE( "reaction_solver::filter" )
     }
 }
 
-TEST_CASE( "reaction_solver::shampine_jacobian_at_K" )
+TEST_CASE( "reaction_solver::dense_shampine_jacobian_at_K" )
 {
-    // F_R(u) = -k u^3 with a k = 10: from K, the simplified Newton iteration needs more than five corrections, so that it
-    // refreshes its factorization; the filter still solves with I - a J_R( K )
+    // F_R(u) = -k u^3 with a k = 10: Newton's method (dense Jacobian) evaluates J_R at every iteration; the filter solves
+    // with I - a J_R( K ), the matrix of its first iteration. The frozen solver (sparse) follows PR #107 instead: its filter
+    // uses the matrix last refreshed by the iteration, so it is only checked on a linear reaction (reaction_solver::filter)
     using namespace reaction_solver_test;
 
     double const a = 0.1;
@@ -275,32 +276,6 @@ TEST_CASE( "reaction_solver::shampine_jacobian_at_K" )
     vector_t const m_K        = ( 1. + 3. * a * k * K.array().square() ).matrix();
     vector_t const expected_1 = ( x.array() / m_K.array() ).matrix();
     vector_t const expected_2 = ( expected_1.array() / m_K.array() ).matrix();
-
-    SUBCASE( "Eigen sparse, simplified Newton" )
-    {
-        cubic_reaction<sparse_t> f_R{ k };
-
-        using solver_t = stab::reaction_solver_t<decltype( f_R ), stab::shampine_trick_on, double, vector_t>;
-        static_assert( std::same_as<solver_t, stab::newton_reaction_solver<stab::newton_kind::frozen, sparse_t, double, vector_t, true>> );
-        solver_t rs;
-
-        vector_t u     = K;
-        vector_t f_R_u = K;
-        vector_t tmp   = K;
-        vector_t out   = K;
-        vector_t x_    = x;
-
-        std::size_t n_eval = 0;
-        rs.template solve<1>( f_R, a, 0., K, u, f_R_u, n_eval );
-
-        INFO( "refreshed factorizations of the stage 1: ", rs.n_refresh );
-        REQUIRE( rs.n_refresh > 0 );
-        // u solves u + a k u^3 = K
-        CHECK( ( u.array() + a * k * u.array().cube() - K.array() ).abs().maxCoeff() <= 1e-9 );
-
-        CHECK( relative_distance( vector_t( rs.template filter<1>( x_, tmp, out ) ), expected_1 ) <= 1e-12 );
-        CHECK( relative_distance( vector_t( rs.template filter<2>( x_, tmp, out ) ), expected_2 ) <= 1e-12 );
-    }
 
     SUBCASE( "Eigen dense, Newton" )
     {
@@ -588,18 +563,21 @@ TEST_CASE( "reaction_solver::backends" )
             ::ponio::shampine_trick::shampine_trick<vector_t>() );
 
         ::ponio::time_span<double> const nagumo_span = { nagumo::t0, nagumo::t_end };
+        // with dt = 0.01 the simplified Newton iteration (sparse) refreshes its factorization on some steps, and its filter then
+        // uses that matrix (PR #107) while Newton's method (dense) uses J_R( t^n, K ): with dt = 0.002 no stage refreshes
+        double const dt_nagumo = 0.002;
 
         vector_t const u_dense  = ::ponio::solve( dense_nagumo,
             method,
             nagumo::initial_state(),
             nagumo_span,
-            0.01,
+            dt_nagumo,
             ::ponio::observer::null_observer() );
         vector_t const u_sparse = ::ponio::solve( sparse_nagumo,
             method,
             nagumo::initial_state(),
             nagumo_span,
-            0.01,
+            dt_nagumo,
             ::ponio::observer::null_observer() );
 
         CHECK( relative_distance( u_dense, u_sparse ) <= 1e-9 );

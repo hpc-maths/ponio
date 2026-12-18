@@ -621,8 +621,9 @@ namespace ponio::runge_kutta::stabilized
          * \f]
          * with \f$\delta_D = F_D(u^{(s+3)}) - F_D(u^{(s+1)})\f$, the \f$F_D\f$ of the coupling at \f$t_K\f$, and the filters of
          * Shampine's trick \f$\tilde{\delta}_D = (I-\gamma\Delta tJ_R)^{-\ell}\delta_D\f$, \f$\tilde{F}_A = (I-\gamma\Delta
-         * tJ_R)^{-1}F_A\f$ (identity without it), where \f$J_R\f$ is the Jacobian of \f$F_R\f$ at \f$(t^n, K)\f$. The errors are \f[ err_R
-         * = (I-\gamma\Delta tJ_R)^{-1}\frac{\Delta t}{6}\left(F_R(u^{(s+2)}) - F_R(u^{(s+1)})\right),\quad err_A = \Delta
+         * tJ_R)^{-1}F_A\f$ (identity without it), where \f$J_R\f$ is the Jacobian of \f$F_R\f$ chosen by the reaction solver (at \f$(t^n,
+         * K)\f$, or, with a frozen Newton iteration, as in PR #107, where it was last refreshed). The errors are \f[ err_R =
+         * (I-\gamma\Delta tJ_R)^{-1}\frac{\Delta t}{6}\left(F_R(u^{(s+2)}) - F_R(u^{(s+1)})\right),\quad err_A = \Delta
          * t\left(-0.15F_A(u^{(s+1)}) + 0.3F_A(u^{(s+4)}) - 0.15F_A(u^{(s+5)})\right) \f]
          *
          * @tparam is_embedded true for an embedded method
