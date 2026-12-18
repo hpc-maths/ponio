@@ -64,3 +64,7 @@ endforeach()
 
 add_custom_target(visu DEPENDS ${visu_list})
 add_custom_target(save_visu DEPENDS ${save_visu_list})
+
+# benchmark of the stabilized methods, built on demand only (cmake --build <dir> --target bench_stabilized)
+add_executable(bench_stabilized EXCLUDE_FROM_ALL bench_stabilized.cpp)
+target_link_libraries(bench_stabilized PUBLIC ponio)
