@@ -58,9 +58,10 @@ namespace ponio::runge_kutta::stabilized
      * @brief Chebyshev sweep: computes the stages \f$u^{(1)}, \dots, u^{(n)}\f$ of a stabilized polynomial family
      *
      * The time of each stage is \f$t^n + c_j h\f$, with the abscissa \f$c_j\f$ given by the family: no time is propagated by the
-     * recurrence. A family without \f$u^{(0)}\f$ term (ROCK2, ROCK4, RKC1, RKL1) is computed in increment form,
-     * \f$u^{(j)} = u^{(j-1)} + \kappa_j(u^{(j-1)} - u^{(j-2)}) + \tilde{\mu}_j hF(u^{(j-1)})\f$ with \f$\kappa_j = -\nu_j\f$; the other
-     * ones (RKC2, RKL2) with the full recurrence.
+     * recurrence. A family without \f$u^{(0)}\f$ term (ROCK2, ROCK4, RKC1, RKL1, \f$\mu_j+\nu_j = 1\f$) skips the terms in
+     * \f$u^{(0)}\f$ and \f$F(u^{(0)})\f$. Each stage is one fused expression of three states: the increment form
+     * \f$u^{(j)} = u^{(j-1)} + \kappa_j(u^{(j-1)} - u^{(j-2)}) + \tilde{\mu}_j hF(u^{(j-1)})\f$ of PR #107 takes two passes over
+     * memory per stage and is about 25 % slower on large states (`bench_stabilized`).
      *
      * @tparam poly_t    family of polynomials
      * @tparam problem_t type of operator \f$F\f$
@@ -117,25 +118,25 @@ namespace ponio::runge_kutta::stabilized
         if constexpr ( !poly_t::uses_u0 )
         {
             // U worker references:
-            // | index | variables      | mathematic representation                     |
-            // |-------|----------------|-----------------------------------------------|
-            // | 0     | u_j            | $u^{(j)}$ current stage                       |
-            // | 1     | u_jm1          | $u^{(j-1)}$ previous stage; $u^{(n)}$ at last |
-            // | 2     | rock_increment | $u^{(j)} - u^{(j-1)}$ transported increment   |
-            // | 3     | fe_tmp         | temporary output of $F$                       |
-            // | 4+i   | kept stages    | $u^{(d+o_i)}$, $d$ degree of the plan         |
+            // | index | variables   | mathematic representation                     |
+            // |-------|-------------|-----------------------------------------------|
+            // | 0     | u_j         | $u^{(j)}$ current stage                       |
+            // | 1     | u_jm1       | $u^{(j-1)}$ previous stage; $u^{(n)}$ at last |
+            // | 2     | u_jm2       | $u^{(j-2)}$ previous stage                    |
+            // | 3     | fe_tmp      | temporary output of $F$                       |
+            // | 4+i   | kept stages | $u^{(d+o_i)}$, $d$ degree of the plan         |
 
-            auto& u_j            = U[0];
-            auto& u_jm1          = U[1];
-            auto& rock_increment = U[2];
-            auto& fe_tmp         = U[3];
+            auto& u_j    = U[0];
+            auto& u_jm1  = U[1];
+            auto& u_jm2  = U[2];
+            auto& fe_tmp = U[3];
 
             // u^{(1)} = u^{(0)} + \tilde{\mu}_1 h F( u^{(0)} )
             auto const coeffs_1 = recurrence.next();
 
             f( tn, u0, fe_tmp );
-            rock_increment = coeffs_1.mu_t * h * fe_tmp;
-            u_jm1          = u0 + rock_increment;
+            u_jm2 = u0;
+            u_jm1 = u0 + coeffs_1.mu_t * h * fe_tmp;
 
             value_t t_jm1 = tn + coeffs_1.c * h;
             capture( 1, u_jm1, t_jm1 );
@@ -143,18 +144,17 @@ namespace ponio::runge_kutta::stabilized
             // for j=2, ..., n
             for ( std::size_t j = 2; j <= n_stages; ++j )
             {
-                auto const coeffs_j   = recurrence.next();
-                value_t const kappa_j = -coeffs_j.nu;
+                auto const coeffs_j = recurrence.next();
 
-                // u^{(j)} = u^{(j-1)} + \kappa_j ( u^{(j-1)} - u^{(j-2)} ) + \tilde{\mu}_j h F( u^{(j-1)} )
+                // u^{(j)} = \tilde{\mu}_j h F( u^{(j-1)} ) + \mu_j u^{(j-1)} + \nu_j u^{(j-2)}, with \mu_j + \nu_j = 1
                 f( t_jm1, u_jm1, fe_tmp );
 
-                rock_increment = kappa_j * rock_increment + coeffs_j.mu_t * h * fe_tmp;
-                u_j            = u_jm1 + rock_increment;
+                u_j = coeffs_j.mu_t * h * fe_tmp + coeffs_j.mu * u_jm1 + coeffs_j.nu * u_jm2;
 
                 t_jm1 = tn + coeffs_j.c * h;
 
-                std::swap( u_j, u_jm1 );
+                std::swap( u_jm2, u_jm1 );
+                std::swap( u_jm1, u_j );
                 capture( j, u_jm1, t_jm1 );
             }
 
