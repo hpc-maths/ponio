@@ -295,9 +295,9 @@ and where :math:`T_j(x)` is the Chebyshev polynomial.
    :project: ponio
    :members:
 
-.. warning::
+.. note::
 
-  In ponio library the number of stages of RKC2 is static, you can't get dynamic number of stages for this method, look at :cpp:func:`ponio::runge_kutta::rock::rock2` or :cpp:func:`ponio::runge_kutta::rock::rock4` methods for dynamic number of stages (and optional adaptive time step method).
+  ``explicit_rkc2<N>`` has a fixed number of stages ``N``. :cpp:func:`ponio::runge_kutta::chebyshev::rkc2` builds RKC2 with a number of stages computed at each step from the spectral radius, and ``.stages( s )`` fixes it on any stabilized method.
 
 
 ROCK2 method
@@ -318,7 +318,7 @@ We write the method ROCK2 presented in :footcite:t:`abdulle:2001`. The algorithm
 
 where :math:`\mu_j`, :math:`\nu_j` and :math:`\kappa_j` coefficients coming from a minimization problem.
 
-.. doxygenclass:: ponio::runge_kutta::rock::rock2_impl
+.. doxygenclass:: ponio::runge_kutta::stabilized::stabilized_rk
    :project: ponio
    :members:
 
@@ -351,10 +351,6 @@ We write the method ROCK2 presented in :footcite:t:`abdulle:2002`. The algorithm
 
 where :math:`\mu_j`, :math:`\nu_j` and :math:`\kappa_j` coefficients coming from a minimization problem, and :math:`a_{ij}`, :math:`b_i` coming from an order 4 method build with :math:`y_{s-4}` as initial condition.
 
-.. doxygenclass:: ponio::runge_kutta::rock::rock4_impl
-   :project: ponio
-   :members:
-
 Helper functions
 ~~~~~~~~~~~~~~~~
 
@@ -363,6 +359,21 @@ Helper functions
 
 .. doxygenfunction:: ponio::runge_kutta::rock::rock4()
   :project: ponio
+
+Error norm and time step controller
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An embedded stabilized method (``rock2<true>()``, ``rock4<true>()``) accepts a step when the norm of its error estimate is lower than 1. The norm and the controller of the time step are chosen on the method:
+
+.. code-block:: cpp
+
+  namespace stab = ponio::runge_kutta::stabilized;
+  auto method = ponio::runge_kutta::rock::rock2<true>().norm( stab::scaled_max_norm() ).controller( stab::watts_gustafsson<>() );
+
++ **norms:** ``scaled_rms_max`` (default of ROCK2, scale :math:`\max(|u^n_i|, |u^{n+1}_i|)`), ``scaled_rms_unp1`` (default of ROCK4, scale :math:`|u^{n+1}_i|`), ``scaled_max_norm``, or any callable ``n( e, un, unp1, atol, rtol )``. The ghost cells of a samurai field are not degrees of freedom and do not weigh in the norm.
++ **controllers:** ``rock_standard<p>`` (default of ROCK2 with :math:`p=2` and of ROCK4 with :math:`p=4`), ``watts_gustafsson<p>``, ``pirock_controller`` (controller of PIROCK), or any type that satisfies the concept ``step_controller``.
+
+A method also accepts a problem with named operators: ``stab::make_stabilized_problem( stab::diffusion( f ) )``.
 
 
 Runge-Kutta Legendre method
@@ -400,9 +411,9 @@ where :math:`s` is the number of stages of the method.
    :project: ponio
    :members:
 
-.. warning::
+.. note::
 
-  In ponio library the number of stages of RKL1 is static, you can't get dynamic number of stages for this method, look at :cpp:func:`ponio::runge_kutta::rock::rock2` or :cpp:func:`ponio::runge_kutta::rock::rock4` methods for dynamic number of stages (and optional adaptive time step method).
+  ``explicit_rkl1<N>`` has a fixed number of stages ``N``. :cpp:func:`ponio::runge_kutta::legendre::rkl1` builds RKL1 with a number of stages computed at each step from the spectral radius, and ``.stages( s )`` fixes it on any stabilized method.
 
 
 Runge-Kutta Legend second order method
@@ -452,9 +463,9 @@ where :math:`s` is the number of stages of the method
    :project: ponio
    :members:
 
-.. warning::
+.. note::
 
-  In ponio library the number of stages of RKL2 is static, you can't get dynamic number of stages for this method, look at :cpp:func:`ponio::runge_kutta::rock::rock2` or :cpp:func:`ponio::runge_kutta::rock::rock4` methods for dynamic number of stages (and optional adaptive time step method).
+  ``explicit_rkl2<N>`` has a fixed number of stages ``N``. :cpp:func:`ponio::runge_kutta::legendre::rkl2` builds RKL2 with a number of stages computed at each step from the spectral radius, and ``.stages( s )`` fixes it on any stabilized method.
 
 
 List of IMEX stabilized methods

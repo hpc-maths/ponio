@@ -153,6 +153,83 @@ namespace ponio
         }
     };
 
+    /**
+     * @brief number of evaluations of each operator of a stabilized method
+     */
+    struct evaluation_counts
+    {
+        std::size_t diffusion = 0; /**< evaluations of the diffusion \f$F_D\f$, spectral radius estimation included */
+        std::size_t reaction  = 0; /**< evaluations of the reaction \f$F_R\f$ */
+        std::size_t advection = 0; /**< evaluations of the advection \f$F_A\f$ */
+        std::size_t fast      = 0; /**< evaluations of the fast part \f$F_F\f$ of a split operator */
+        std::size_t slow      = 0; /**< evaluations of the slow part \f$F_S\f$ of a split operator */
+
+        /**
+         * @brief total number of evaluations of the operators
+         *
+         * A split diffusion is counted by its parts \f$F_F\f$ and \f$F_S\f$, not in `diffusion`.
+         */
+        std::size_t
+        total() const
+        {
+            return diffusion + reaction + advection + fast + slow;
+        }
+    };
+
+    /**
+     * @brief template specialization of iteration_info for stabilized methods
+     *
+     * The evaluations are counted per operator in `evals`; `number_of_eval` is their total, for the observers that read it.
+     *
+     * @tparam stabilized_t type of stabilized method
+     */
+    template <typename stabilized_t>
+        requires stabilized_t::is_stabilized_method
+    struct iteration_info<stabilized_t>
+    {
+        /**
+         * @brief type of coefficients, same type to store error and tolerance
+         */
+        using value_t = typename stabilized_t::value_t;
+
+        value_t error;                /**< error makes on time iteration for adaptive time step method */
+        bool success = true;          /**< sets as true only for success iteration */
+        bool is_step = false;         /**< sets as true only if iterator is on a step given in solver */
+        std::size_t number_of_stages; /**< number of stages of method */
+        std::size_t number_of_eval;   /**< number of evaluation of all operators, `evals.total()` */
+        evaluation_counts evals;      /**< number of evaluation of each operator */
+        value_t tolerance;            /**< tolerance for the method (for adaptive time step method) */
+        value_t absolute_tolerance;   /**< absolute tolerance for the method (for adaptive time step method) */
+        value_t relative_tolerance;   /**< relative tolerance for the method (for adaptive time step method) */
+
+        /**
+         * @brief Construct a new iteration info object
+         *
+         * @param a_tol absolute tolerance
+         * @param r_tol relative tolerance
+         */
+        iteration_info( value_t a_tol = static_cast<value_t>( 0 ), value_t r_tol = static_cast<value_t>( 0 ) )
+            : error( static_cast<value_t>( 0 ) )
+            , number_of_stages( 0 )
+            , number_of_eval( 0 )
+            , evals()
+            , tolerance( a_tol )
+            , absolute_tolerance( a_tol )
+            , relative_tolerance( r_tol )
+        {
+        }
+
+        /**
+         * @brief reset numbers of evaluations to zero
+         */
+        void
+        reset_eval()
+        {
+            number_of_eval = 0;
+            evals          = evaluation_counts();
+        }
+    };
+
     namespace details
     {
         template <typename tuple_t, std::size_t... I>
