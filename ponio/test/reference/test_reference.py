@@ -4,8 +4,8 @@
 
 """Tests of the numerical references of the stabilized methods (see README.md), run with `pixi run reference_test`.
 
-`test_main` runs the generator of the methods of `main`, and `test_branch` the generator of PIROCK on the cases of PR #107,
-both built by CMake with the tests (`pixi run build_test`), in the build directory given by the environment variable
+`test_main` runs the generator of the methods of `main`, and `test_branch` the generator of PIROCK on the cases of PR #107 and of
+mRKC, mROCK2 and RKC1 on the case of PR #109, both built by CMake with the tests (`pixi run build_test`), in the build directory given by the environment variable
 PONIO_BUILD_DIR (default: build at the root of the repository).
 """
 
@@ -39,9 +39,10 @@ RUNS = {
 EXPECTED = sorted(f"{case}_{method}" for case, methods in RUNS.items() for method in methods)
 # the runs of gen_main.cpp, which the tests run again
 MAIN_RUNS = sorted(name for name in EXPECTED if name.startswith(("lin_", "heat1d_")))
-# the runs of PIROCK of PR #107, one case per process (static sparse LU of PR #107, kept by gen_branch for the same runs)
-PIROCK_CASES = ("nagumo_rd", "advdiff_da", "bruss_rda")
-BRANCH_RUNS = sorted(name for name in EXPECTED if name.startswith(tuple(f"{case}_" for case in PIROCK_CASES)))
+# the runs of PIROCK of PR #107 and of the multirate methods of PR #109, one case per process (static sparse LU of PR #107, kept
+# by gen_branch for the same runs)
+BRANCH_CASES = ("nagumo_rd", "advdiff_da", "bruss_rda", "heat_multirate")
+BRANCH_RUNS = sorted(name for name in EXPECTED if name.startswith(tuple(f"{case}_" for case in BRANCH_CASES)))
 
 
 def close(a, b):
@@ -116,7 +117,7 @@ def main_runs(tmp_path_factory):
 def branch_runs(tmp_path_factory):
     """Directory of the run files written by gen_branch, built from this checkout: one process per case."""
     output = tmp_path_factory.mktemp("branch_runs")
-    for case in PIROCK_CASES:
+    for case in BRANCH_CASES:
         subprocess.run([generator("gen_branch"), "--case", case, "--output", output], check=True, stdout=subprocess.DEVNULL)
     return output
 
@@ -140,7 +141,8 @@ def test_branch_runs(branch_runs):
 
 @pytest.mark.parametrize("name", BRANCH_RUNS)
 def test_branch(branch_runs, name):
-    """PIROCK of this checkout against the data of PR #107: same runs, same tolerances and same counters as test_main."""
+    """PIROCK and the multirate methods of this checkout against the data of PR #107 and PR #109: same runs, same tolerances and
+    same counters as test_main."""
     ok, description = reference_data.compare(
         reference_data.read_reference(DATA / f"{name}.json"), reference_data.read_run(branch_runs / f"{name}.csv")
     )

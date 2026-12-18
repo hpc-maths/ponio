@@ -21,8 +21,9 @@ The data come from three sources:
 | `reference_cases.hpp`, `reference_cases_eigen.hpp` | the test cases (operators, initial states, spectral radii, Jacobians) |
 | `main_runs.hpp` | the runs of `main` |
 | `pirock_runs.hpp` | the runs of PIROCK (PR #107), built against PR #107 or against this checkout |
+| `multirate_runs.hpp` | the runs of mRKC, mROCK2 and RKC1 (PR #109), built against PR #109 or against this checkout |
 | `gen_main.cpp`, `gen_pr107.cpp`, `gen_pr109.cpp` | one generator per source |
-| `gen_branch.cpp` | the runs of `pirock_runs.hpp` with PIROCK of this checkout, compared with the files of PR #107 by `test_branch` |
+| `gen_branch.cpp` | the runs of `pirock_runs.hpp` and `multirate_runs.hpp` with the methods of this checkout, compared with the files of PR #107 and PR #109 by `test_branch` |
 | `generate.py` | builds and runs the generators, turns their run files into reference files, or checks the data |
 | `reference_data.py` | reads run and reference files, writes reference files, compares a run with its reference |
 | `test_reference.py` | the tests, run with pytest |
@@ -31,7 +32,7 @@ The data come from three sources:
 
 - `test_files` and `test_file_is_well_formed` check that every expected file is present and well formed (steps that add up to $t_{end}$, fixed step runs without rejection, finite values);
 - `test_main_runs` and `test_main` run `gen_main`, built from this checkout, and compare each run of `main` with its file;
-- `test_branch_runs` and `test_branch` run `gen_branch`, built from this checkout, once per case, and compare each run of PIROCK with the file of PR #107 under the same rules (cases, factories, steps, tolerances and Shampine variants of `pirock_runs.hpp`);
+- `test_branch_runs` and `test_branch` run `gen_branch`, built from this checkout, once per case, and compare each run of PIROCK with the file of PR #107 (cases, factories, steps, tolerances and Shampine variants of `pirock_runs.hpp`) and each run of mRKC, mROCK2 and RKC1 with the file of PR #109 (`multirate_runs.hpp`), under the same rules;
 - `test_run_file_to_reference`, `test_non_finite_numbers_are_rejected` and `test_compare` check the conversion of a run file, the [file format](#file-format) and the comparison rules.
 
 Without pixi, build the targets `reference_gen_main` and `reference_gen_branch`, then run `pytest ponio/test/reference`; set `PONIO_BUILD_DIR` if the build directory is not `build` at the root of the repository.
@@ -54,7 +55,7 @@ A C++ program runs the implementation and writes its run files, then Python comp
    assert ok, description
    ```
 
-`gen_main.cpp` and `test_main` do this for every run of `main`, `gen_branch.cpp` and `test_branch` for every run of PR #107.
+`gen_main.cpp` and `test_main` do this for every run of `main`, `gen_branch.cpp` and `test_branch` for every run of PR #107 and PR #109.
 The metadata of each file give everything needed to rebuild the run: problem, factory call, spectral radius, step or tolerances.
 
 Rules of the comparison (`reference_data.compare`):
