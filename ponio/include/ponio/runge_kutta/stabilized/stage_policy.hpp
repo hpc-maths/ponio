@@ -51,4 +51,15 @@ namespace ponio::runge_kutta::stabilized
     template <typename stage_policy_t>
     inline constexpr bool is_fixed_stages_v = !std::is_same_v<stage_policy_t, adaptive_stages>;
 
+    /**
+     * @brief test if a stage policy fixes \f$s\f$, \f$m\f$ and \f$\eta\f$ of a multirate method
+     *
+     * @tparam stage_policy_t policy of the number of stages
+     */
+    template <typename stage_policy_t>
+    inline constexpr bool is_fixed_multirate_v = false;
+
+    template <typename value_t>
+    inline constexpr bool is_fixed_multirate_v<fixed_multirate<value_t>> = true;
+
 } // namespace ponio::runge_kutta::stabilized

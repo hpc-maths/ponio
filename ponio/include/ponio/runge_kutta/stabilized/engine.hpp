@@ -20,6 +20,7 @@
 #include "controller.hpp"
 #include "error_norm.hpp"
 #include "finish.hpp"
+#include "multirate.hpp"
 #include "pirock.hpp"
 #include "polynomial.hpp"
 #include "problem.hpp"
@@ -33,6 +34,39 @@
 namespace ponio::runge_kutta::stabilized
 {
     /**
+     * @brief number of slots of the work array used by the sweep and the finishing procedure of a step of a stabilized method
+     *
+     * | phase              | slots                                                                             |
+     * |--------------------|-----------------------------------------------------------------------------------|
+     * | 2. Chebyshev sweep | `sweep_storage`, \f$u^{(n)}\f$ and the kept stages first (`sweep_result_storage`) |
+     * | 3a. closing        | the results of the sweep, then `finish_t::close_storage`                          |
+     * | 3c. coupling       | the results of the sweep (\f$K\f$, \f$u_D\f$), then `finish_t::couple_storage`    |
+     *
+     * @tparam poly_t      family of polynomials
+     * @tparam finish_t    finishing procedure
+     * @tparam is_embedded true for an embedded method
+     * @tparam has_R       true if the problem has a reaction
+     * @tparam has_A       true if the problem has an advection
+     */
+    template <typename poly_t, typename finish_t, bool is_embedded, bool has_R, bool has_A>
+    constexpr std::size_t
+    step_workspace_size()
+    {
+        constexpr bool coupled       = finish_t::can_couple && ( has_R || has_A );
+        constexpr std::size_t n_kept = finish_t::template keep<coupled>::size;
+
+        std::size_t size = std::max( sweep_storage<poly_t::uses_u0, n_kept>,
+            sweep_result_storage<n_kept> + finish_t::template close_storage<is_embedded> );
+
+        if constexpr ( coupled )
+        {
+            size = std::max( size, sweep_result_storage<n_kept> + finish_t::template couple_storage<has_R, has_A> );
+        }
+
+        return size;
+    }
+
+    /**
      * @brief number of slots of the work array used by the bricks of a step of a stabilized method, without \f$F(t^n, u^n)\f$ kept
      * after a rejection
      *
@@ -45,7 +79,9 @@ namespace ponio::runge_kutta::stabilized
      * | 3a. closing        | the results of the sweep, then `finish_t::close_storage`                          |
      * | 3c. coupling       | the results of the sweep (\f$K\f$, \f$u_D\f$), then `finish_t::couple_storage`    |
      *
-     * \f$F(t^n, u^n)\f$ kept after a rejection is in the last slot, after all of them.
+     * The phases 2 and 3 take `step_workspace_size` slots. A decorated operator (the averaged force of a multirate method) is called
+     * during the phases 2 and 3: its `decorator_t::storage` slots follow them. \f$F(t^n, u^n)\f$ kept after a rejection is in the
+     * last slot, after all of them.
      *
      * @tparam poly_t         family of polynomials
      * @tparam finish_t       finishing procedure
@@ -53,24 +89,14 @@ namespace ponio::runge_kutta::stabilized
      * @tparam is_embedded    true for an embedded method
      * @tparam has_R          true if the problem has a reaction
      * @tparam has_A          true if the problem has an advection
+     * @tparam decorator_t    decorator of the diffusion (`no_decorator`, `averaged_force<k>`)
      */
-    template <typename poly_t, typename finish_t, typename eig_computer_t, bool is_embedded, bool has_R, bool has_A>
+    template <typename poly_t, typename finish_t, typename eig_computer_t, bool is_embedded, bool has_R, bool has_A, typename decorator_t = no_decorator>
     constexpr std::size_t
     workspace_size()
     {
-        constexpr bool coupled       = finish_t::can_couple && ( has_R || has_A );
-        constexpr std::size_t n_kept = finish_t::template keep<coupled>::size;
-
-        std::size_t size = std::max( { eig_storage<eig_computer_t>,
-            sweep_storage<poly_t::uses_u0, n_kept>,
-            sweep_result_storage<n_kept> + finish_t::template close_storage<is_embedded> } );
-
-        if constexpr ( coupled )
-        {
-            size = std::max( size, sweep_result_storage<n_kept> + finish_t::template couple_storage<has_R, has_A> );
-        }
-
-        return size;
+        return std::max( eig_storage<eig_computer_t>,
+            step_workspace_size<poly_t, finish_t, is_embedded, has_R, has_A>() + decorator_t::storage );
     }
 
     /**
@@ -90,16 +116,22 @@ namespace ponio::runge_kutta::stabilized
      * An embedded method with a coupling may reject the step between the two phases, from \f$E_D\f$ alone, if its controller asks for
      * it (early rejection, PR #107): no implicit stage nor evaluation of the advection is spent on a step that is already lost.
      *
+     * A decorator replaces \f$F_D\f$ by another operator in the phases 2 and 3: the multirate methods mRKC and mROCK2 apply RKC1 and
+     * ROCK2 to the averaged force \f$\bar{f}_{\eta,k}\f$ of a split diffusion \f$F_D = F_F + F_S\f$ (`averaged_force<k>`). The
+     * dimensioning then gives the plan of the micro method too, from the spectral radii of \f$F_F\f$ and \f$F_S\f$
+     * (`multirate_radii`).
+     *
      * @tparam poly_t         family of polynomials (`rock2_poly`, `rock4_poly`, `rkc1_poly`, `rkc2_poly`, `rkl1_poly`, `rkl2_poly`)
      * @tparam finish_t       finishing procedure (`no_finish`, `rock2_finish`, `rock4_finish`, `pirock_finish<ell, alpha_beta_t,
      * shampine_t>`)
      * @tparam controller_t   controller of the time step (`fixed_step_controller`, or a `step_controller`: `rock_standard<p>`,
      *                        `watts_gustafsson<p>`, `pirock_controller`)
      * @tparam _is_embedded   define if method is used as adaptive or constant time step method
-     * @tparam stage_policy_t policy of the number of stages (`adaptive_stages` or `fixed_stages`)
-     * @tparam eig_computer_t type of computer of spectral radius (unused with `fixed_stages`)
+     * @tparam stage_policy_t policy of the number of stages (`adaptive_stages`, `fixed_stages`, or `fixed_multirate` with a decorator)
+     * @tparam eig_computer_t type of computer of spectral radius (unused with `fixed_stages`; `multirate_radii` with a decorator)
      * @tparam norm_t         norm of the error estimate (`scaled_rms_max`, `scaled_rms_unp1`, `scaled_max_norm`, or an `error_norm`)
-     * @tparam roles_t        roles of the operators of the problem (`roles::single`, `roles::imex`, `roles::rda`...)
+     * @tparam roles_t        roles of the operators of the problem (`roles::single`, `roles::imex`, `roles::rda`, `roles::multirate`...)
+     * @tparam decorator_t    decorator of the diffusion (`no_decorator`, or `averaged_force<k>` for a multirate method)
      */
     template <stabilized_polynomial poly_t,
         typename finish_t,
@@ -108,7 +140,8 @@ namespace ponio::runge_kutta::stabilized
         typename stage_policy_t = adaptive_stages,
         typename eig_computer_t = power_method,
         typename norm_t         = scaled_rms_max,
-        typename roles_t        = roles::single>
+        typename roles_t        = roles::single,
+        typename decorator_t    = no_decorator>
     struct stabilized_rk
     {
         using value_t = typename poly_t::value_t;
@@ -118,6 +151,7 @@ namespace ponio::runge_kutta::stabilized
         static constexpr bool is_embedded          = _is_embedded;
         static constexpr bool is_fixed_stages      = is_fixed_stages_v<stage_policy_t>;
         static constexpr std::size_t N_stages      = stages::dynamic;
+        static constexpr bool is_decorated         = is_decorated_v<decorator_t>;
         // operators that the problem can hold besides the diffusion
         static constexpr bool may_have_reaction  = roles_capacity<roles_t>::reaction;
         static constexpr bool may_have_advection = roles_capacity<roles_t>::advection;
@@ -125,14 +159,20 @@ namespace ponio::runge_kutta::stabilized
         static constexpr std::size_t order       = poly_t::order;
         // F(t^n, u^n) kept after a rejection, in the last slot of the work array
         static constexpr bool keeps_f_un = finish_t::template keeps_f_un<is_embedded>;
+        // slots of the sweep and the finishing procedure, then of the decorated operator (see workspace_size)
+        static constexpr std::size_t N_step = step_workspace_size<poly_t, finish_t, is_embedded, may_have_reaction, may_have_advection>();
         // slots of the bricks of a step (see workspace_size), then F(t^n, u^n) kept after a rejection
         static constexpr std::size_t
-            N_bricks = workspace_size<poly_t, finish_t, eig_computer_t, is_embedded, may_have_reaction, may_have_advection>();
+            N_bricks = workspace_size<poly_t, finish_t, eig_computer_t, is_embedded, may_have_reaction, may_have_advection, decorator_t>();
         static constexpr std::size_t N_storage = N_bricks + ( keeps_f_un ? 1 : 0 );
-        // a finishing procedure may name the method (PIROCK), otherwise the family does
+        // a decorator names a multirate method, a finishing procedure may name the method (PIROCK), otherwise the family does
         static constexpr std::string_view id = []()
         {
-            if constexpr ( requires { finish_t::id; } )
+            if constexpr ( is_decorated )
+            {
+                return std::string_view( decorator_t::template id<poly_t> );
+            }
+            else if constexpr ( requires { finish_t::id; } )
             {
                 return std::string_view( finish_t::id );
             }
@@ -143,6 +183,9 @@ namespace ponio::runge_kutta::stabilized
         }();
 
         static_assert( !is_embedded || step_controller<controller_t, value_t>, "An embedded method needs a step controller" );
+        static_assert( !is_fixed_multirate_v<stage_policy_t> || is_decorated, "fixed_multirate fixes the parameters of a multirate method" );
+        static_assert( !is_decorated || !keeps_f_un,
+            "The decorated operator depends on the plan of the attempt: F(t^n, u^n) cannot be kept after a rejection" );
 
         /**
          * @brief type of the view on \f$F(t^n, u^n)\f$ kept after a rejection: the last slot of the work array (no slot if it is not
@@ -150,6 +193,12 @@ namespace ponio::runge_kutta::stabilized
          */
         template <typename array_t>
         using f_un_view_t = work_view<N_storage - 1, ( keeps_f_un ? 1 : 0 ), array_t>;
+
+        /**
+         * @brief type of the view of the decorated operator: the `decorator_t::storage` slots after the sweep and the finishing procedure
+         */
+        template <typename array_t>
+        using decorator_view_t = work_view<N_step, decorator_t::storage, array_t>;
 
         iteration_info<stabilized_rk> _info;
 
@@ -159,6 +208,7 @@ namespace ponio::runge_kutta::stabilized
         stage_policy_t stage_policy;
         eig_computer_t eig_computer;
         norm_t norm_computer;
+        decorator_t decorator;              // decorator of the diffusion, with its state (last spectral radii, micro plan)
         plan_t fixed_plan;                  // plan of a fixed number of stages, computed once
         step_history<value_t> history = {}; // history of the attempts, read by the controller
 
@@ -174,6 +224,7 @@ namespace ponio::runge_kutta::stabilized
             , stage_policy()
             , eig_computer()
             , norm_computer()
+            , decorator()
             , fixed_plan()
         {
         }
@@ -187,6 +238,7 @@ namespace ponio::runge_kutta::stabilized
          * @param controller_   controller of the time step
          * @param norm_         norm of the error estimate
          * @param finish_       finishing procedure
+         * @param decorator_    decorator of the diffusion
          * @throw std::invalid_argument if a fixed number of stages is not valid for the family
          */
         template <typename eig_t>
@@ -195,7 +247,8 @@ namespace ponio::runge_kutta::stabilized
             eig_t&& eig_computer_,
             controller_t const& controller_ = {},
             norm_t const& norm_             = {},
-            finish_t const& finish_         = {} )
+            finish_t const& finish_         = {},
+            decorator_t const& decorator_   = {} )
             : _info( default_config::tol, default_config::tol )
             , poly( poly_ )
             , finish( finish_ )
@@ -203,6 +256,7 @@ namespace ponio::runge_kutta::stabilized
             , stage_policy( stage_policy_ )
             , eig_computer( std::forward<eig_t>( eig_computer_ ) )
             , norm_computer( norm_ )
+            , decorator( decorator_ )
             , fixed_plan()
         {
             if constexpr ( is_fixed_stages )
@@ -238,8 +292,7 @@ namespace ponio::runge_kutta::stabilized
                 "This finishing procedure has no coupling: the problem must be made of a diffusion only" );
             static_assert( ( !has_R || may_have_reaction ) && ( !has_A || may_have_advection ),
                 "The roles of this method give no room to this operator: build the method with a factory whose roles include it" );
-
-            auto& f_D = spb.diffusion;
+            static_assert( !is_decorated || !coupled, "A multirate method of this engine has a diffusion only (mRKC, mROCK2)" );
 
             using keep_t                   = typename finish_t::template keep<coupled>;
             constexpr std::size_t n_kept   = keep_t::size;
@@ -253,12 +306,16 @@ namespace ponio::runge_kutta::stabilized
             using sweep_t  = work_view<0, sweep_storage<poly_t::uses_u0, n_kept>, array_ki_t>;
             using result_t = typename sweep_t::template sub_view<0, n_result>; // u^{(n)} and the kept stages, that outlive the sweep
             using close_t  = work_view<n_result, finish_t::template close_storage<is_embedded>, array_ki_t>;
+            using deco_t   = decorator_view_t<array_ki_t>;
 
             _info.reset_eval();
 
             // 1. dimensioning: plan of the step, may reduce dt
-            auto const [plan, n_eval_rho] = dimension( f_D, tn, un, dt, U );
+            auto const [plan, n_eval_rho] = dimension( spb.diffusion, tn, un, dt, U );
             auto const coeffs             = finish.coefficients( poly, plan );
+
+            // F_D, or the operator that decorates it with the plan of the step (averaged force of a multirate method)
+            auto&& f_D = decorated( spb.diffusion, U );
 
             _info.number_of_stages = finish_t::template number_of_stages<has_R, has_A>( plan );
             _info.evals.diffusion  = n_eval_rho;
@@ -267,7 +324,7 @@ namespace ponio::runge_kutta::stabilized
             std::size_t const n_stages = plan.degree + ( coupled ? finish_t::n_grafted_stages : 0 );
             value_t const h            = coeffs.alpha * dt;
 
-            check_disjoint<sweep_t, f_un_t>();
+            check_disjoint<sweep_t, deco_t, f_un_t>();
 
             auto sweep = [&]()
             {
@@ -289,12 +346,16 @@ namespace ponio::runge_kutta::stabilized
                 }
             }();
 
-            check_disjoint<result_t, close_t, f_un_t>();
+            check_disjoint<result_t, close_t, deco_t, f_un_t>();
 
             // 3a. closing of the diffusion: u_D and err_D
             auto diffusion = finish.template close_diffusion<is_embedded, coupled>( f_D, poly, plan, coeffs, sweep, tn, dt, un, close_t{ U } );
 
-            _info.evals.diffusion += sweep.n_eval + diffusion.n_eval;
+            if constexpr ( !is_decorated )
+            {
+                _info.evals.diffusion += sweep.n_eval + diffusion.n_eval;
+            }
+            // a decorated operator counts the evaluations of the operators that it calls
             _info.number_of_eval = _info.evals.total();
 
             if constexpr ( is_embedded )
@@ -398,7 +459,8 @@ namespace ponio::runge_kutta::stabilized
         /**
          * @brief plan of the step and number of evaluations of \f$F\f$ spent by the spectral radius estimator
          *
-         * With `fixed_stages`, the estimator is not called and \f$\Delta t\f$ is not reduced.
+         * With `fixed_stages`, the estimator is not called and \f$\Delta t\f$ is not reduced. With a decorator, the decorator
+         * dimensions the step from its own estimators (`multirate_radii`) and counts their evaluations itself.
          *
          * @param f      operator \f$F\f$
          * @param tn     current time
@@ -411,11 +473,22 @@ namespace ponio::runge_kutta::stabilized
         std::pair<plan_t, std::size_t>
         dimension( problem_t& f, value_t tn, state_t& un, value_t& dt, array_ki_t& U )
         {
-            if constexpr ( is_fixed_stages )
+            if constexpr ( is_decorated )
+            {
+                using eig_t = work_view<0, eig_storage<eig_computer_t>, array_ki_t>;
+                check_disjoint<eig_t, f_un_view_t<array_ki_t>>();
+
+                // an estimator takes its work slots by reference
+                eig_t U_eig{ U };
+                plan_t const plan = decorator.template dimension<
+                    is_embedded>( poly, fixed_plan, stage_policy, eig_computer, f, tn, un, dt, U_eig, _info.evals, history.previous_rejected );
+                return { plan, 0 };
+            }
+            else if constexpr ( is_fixed_stages )
             {
                 return { fixed_plan, 0 };
             }
-            else // ! is_fixed_stages
+            else // ! is_decorated && ! is_fixed_stages
             {
                 std::size_t n_eval = 0;
                 auto f_counter     = [&n_eval, &f]( value_t t, state_t& u, state_t& du ) -> void
@@ -435,6 +508,26 @@ namespace ponio::runge_kutta::stabilized
         }
 
         /**
+         * @brief the operator of the phases 2 and 3: \f$F_D\f$ itself, or the operator that decorates it with the plan of the step
+         *
+         * @param f operator \f$F_D\f$ of the problem
+         * @param U work array: a decorated operator works in a view of `decorator_t::storage` slots (`decorator_view_t`)
+         */
+        template <typename problem_t, typename array_ki_t>
+        decltype( auto )
+        decorated( problem_t& f, array_ki_t& U )
+        {
+            if constexpr ( is_decorated )
+            {
+                return decorator.template decorate<N_step>( f, U, _info.evals );
+            }
+            else // ! is_decorated
+            {
+                return ( f );
+            }
+        }
+
+        /**
          * @brief same method with a fixed number of stages
          *
          * @param s number of stages
@@ -442,10 +535,27 @@ namespace ponio::runge_kutta::stabilized
          */
         auto
         stages( std::size_t s ) const
+            requires( !is_decorated )
         {
             using fixed_method_t = stabilized_rk<poly_t, finish_t, controller_t, is_embedded, fixed_stages, eig_computer_t, norm_t, roles_t>;
 
             return rebind<fixed_method_t>( fixed_stages{ s }, dt_controller, norm_computer );
+        }
+
+        /**
+         * @brief same multirate method with fixed numbers of macro stages \f$s\f$ and micro stages \f$m\f$ and a fixed micro step
+         * \f$\eta\f$
+         *
+         * @param p \f$s\f$, \f$m\f$ and \f$\eta\f$
+         * @throw std::invalid_argument if \f$s\f$ is not valid for the family (for ROCK2: not tabulated)
+         */
+        auto
+        stages( fixed_multirate<value_t> const& p ) const
+            requires is_decorated
+        {
+            using fixed_method_t = stabilized_rk<poly_t, finish_t, controller_t, is_embedded, fixed_multirate<value_t>, eig_computer_t, norm_t, roles_t, decorator_t>;
+
+            return rebind<fixed_method_t>( p, dt_controller, norm_computer );
         }
 
         /**
@@ -457,7 +567,7 @@ namespace ponio::runge_kutta::stabilized
         auto
         norm( new_norm_t const& n ) const
         {
-            using method_t = stabilized_rk<poly_t, finish_t, controller_t, is_embedded, stage_policy_t, eig_computer_t, new_norm_t, roles_t>;
+            using method_t = stabilized_rk<poly_t, finish_t, controller_t, is_embedded, stage_policy_t, eig_computer_t, new_norm_t, roles_t, decorator_t>;
 
             return rebind<method_t>( stage_policy, dt_controller, n );
         }
@@ -471,7 +581,7 @@ namespace ponio::runge_kutta::stabilized
         auto
         controller( new_controller_t const& c ) const
         {
-            using method_t = stabilized_rk<poly_t, finish_t, new_controller_t, is_embedded, stage_policy_t, eig_computer_t, norm_t, roles_t>;
+            using method_t = stabilized_rk<poly_t, finish_t, new_controller_t, is_embedded, stage_policy_t, eig_computer_t, norm_t, roles_t, decorator_t>;
 
             return rebind<method_t>( stage_policy, c, norm_computer );
         }
@@ -488,7 +598,7 @@ namespace ponio::runge_kutta::stabilized
         auto
         rebind( new_stage_policy_t const& stage_policy_, new_controller_t const& controller_, new_norm_t const& norm_ ) const
         {
-            method_t method( poly, stage_policy_, eig_computer, controller_, norm_, finish );
+            method_t method( poly, stage_policy_, eig_computer, controller_, norm_, finish, decorator );
             method.info().absolute_tolerance = _info.absolute_tolerance;
             method.info().relative_tolerance = _info.relative_tolerance;
             return method;
